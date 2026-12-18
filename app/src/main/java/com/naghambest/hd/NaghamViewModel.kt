@@ -365,13 +365,9 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
 
     fun trashTrack(track: AudioTrackEntity) = viewModelScope.launch {
         if (_currentTrack.value?.uri == track.uri) {
-            runCatching {
-                controller?.stop()
-                controller?.clearMediaItems()
-            }
+            stop()
             _currentTrack.value = null
             _isPlaying.value = false
-            _positionMs.value = 0L
         }
         repository.trash(track)
         _message.value = "تم نقل المقطع إلى السلة"
