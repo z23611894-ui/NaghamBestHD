@@ -365,7 +365,6 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
 
     fun trashTrack(track: AudioTrackEntity) = viewModelScope.launch {
         if (_currentTrack.value?.uri == track.uri) {
-            stop()
             _currentTrack.value = null
             _isPlaying.value = false
         }

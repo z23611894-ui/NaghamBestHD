@@ -1107,6 +1107,7 @@ private fun SettingsSheet(
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedLabelColor = Champagne)
                         )
                 )
+
                 GoldButton("تفعيل", Icons.Default.Timer) { viewModel.setSleepTimer(minutesInput.toIntOrNull()?.coerceAtLeast(1) ?: 30) }
                 OutlinedButton(onClick = viewModel::cancelSleepTimer, border = androidx.compose.foundation.BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) { Text("إلغاء", fontSize = 11.sp) }
             }
