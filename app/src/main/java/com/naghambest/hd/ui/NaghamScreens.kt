@@ -543,25 +543,13 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
 private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(17.dp)),
+        modifier = modifier.size(52.dp).shadow(12.dp, RoundedCornerShape(26.dp)),
         color = Color(0xFF151C2A),
-        shape = RoundedCornerShape(17.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold)
+        shape = RoundedCornerShape(26.dp),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, DeepGold)
     ) {
-        Row(Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.History, null, tint = Champagne, modifier = Modifier.size(25.dp))
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f)) {
-                Text("آخر مقطع صوتي كنت تستمع إليه", color = TextMuted, fontSize = 10.sp)
-                Text(track.title, color = Champagne, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("توقفت عند ${formatTime(track.lastPositionMs)}", color = TextMuted, fontSize = 9.sp)
-            }
-            Button(
-                onClick = onClick,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26324D), contentColor = Champagne),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(11.dp)
-            ) { Text("متابعة الاستماع", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.History, null, tint = Champagne, modifier = Modifier.size(26.dp))
         }
     }
 }
