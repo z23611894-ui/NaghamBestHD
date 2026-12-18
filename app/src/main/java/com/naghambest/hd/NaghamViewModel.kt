@@ -34,6 +34,11 @@ import kotlinx.coroutines.withContext
 class NaghamViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     private val repository: AudioRepository = (application as NaghamApplication).repository
+    private val prefs = application.getSharedPreferences("nagham_prefs", android.content.Context.MODE_PRIVATE)
+    private val LAST_TRACK_KEY = "last_played_uri"
+    private val LAST_POS_KEY = "last_played_pos_ms"
+    private val _lastSavedTrack = MutableStateFlow<AudioTrackEntity?>(null)
+    val lastSavedTrack: StateFlow<AudioTrackEntity?> = _lastSavedTrack.asStateFlow()
     private val prefs = application.getSharedPreferences(PlaybackService.PREFS, 0)
 
     val tracks: StateFlow<List<AudioTrackEntity>> = repository.active.stateIn(
@@ -76,6 +81,18 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     private var savedVolume = 1f
 
     init {
+        viewModelScope.launch {
+            val savedUri = prefs.getString(LAST_TRACK_KEY, null)
+            if (!savedUri.isNullOrBlank()) {
+                tracks.collect { list ->
+                    val found = list.firstOrNull { it.uri == savedUri }
+                    if (found != null) {
+                        val pos = prefs.getLong(LAST_POS_KEY, found.lastPositionMs)
+                        _lastSavedTrack.value = found.copy(lastPositionMs = pos)
+                    }
+                }
+            }
+        }
         connectController()
         viewModelScope.launch {
             tracks.collect { latest ->
@@ -156,6 +173,8 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playTrack(track: AudioTrackEntity, queue: List<AudioTrackEntity> = tracks.value) {
+        prefs.edit().putString(LAST_TRACK_KEY, track.uri).putLong(LAST_POS_KEY, track.lastPositionMs).apply()
+        _lastSavedTrack.value = track
         val controller = _controller.value
         if (controller == null) {
             pendingQueue = queue to track.uri
