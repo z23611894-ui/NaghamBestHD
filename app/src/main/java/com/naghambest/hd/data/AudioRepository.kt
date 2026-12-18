@@ -244,13 +244,38 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
     }
 
     suspend fun removeDuplicates(): Int = withContext(Dispatchers.IO) {
-        val activeTracks = dao.allOnce().filterNot { it.isTrashed }
-        val duplicates = activeTracks
-            .groupBy { normalizeTitle(it.title) to it.sizeBytes }
-            .values
-            .filter { it.size > 1 }
-            .flatMap { group -> group.sortedBy { it.dateAddedSec }.drop(1) }
-        duplicates.forEach { dao.moveToTrash(it.uri, "ملف مكرر", System.currentTimeMillis()) }
+        val activeTracks = dao.allOnce()
+            .filterNot { it.isTrashed }
+            .sortedBy { it.dateAddedSec }
+        val seenTitleSize = mutableSetOf<Pair<String, Long>>()
+        val seenTitleDur = mutableSetOf<Pair<String, Long>>()
+        val seenSizeDur = mutableSetOf<Pair<Long, Long>>()
+        val duplicates = mutableListOf<String>()
+
+        for (track in activeTracks) {
+            val normTitle = normalizeTitle(track.title)
+            val durSec = track.durationMs / 1000L
+            val size = track.sizeBytes
+
+            val keyTitleSize = if (normTitle.isNotBlank() && size > 0L) normTitle to size else null
+            val keyTitleDur = if (normTitle.isNotBlank() && durSec > 0L) normTitle to durSec else null
+            val keySizeDur = if (size > 0L && durSec > 0L) size to durSec else null
+
+            val isDup = (keyTitleSize != null && keyTitleSize in seenTitleSize) ||
+                (keyTitleDur != null && keyTitleDur in seenTitleDur) ||
+                (keySizeDur != null && keySizeDur in seenSizeDur)
+
+            if (isDup) {
+                duplicates.add(track.uri)
+            } else {
+                keyTitleSize?.let { seenTitleSize.add(it) }
+                keyTitleDur?.let { seenTitleDur.add(it) }
+                keySizeDur?.let { seenSizeDur.add(it) }
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        duplicates.forEach { uri -> dao.moveToTrash(uri, "ملف مكرر", now) }
         duplicates.size
     }
 

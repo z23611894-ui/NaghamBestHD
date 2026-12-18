@@ -145,6 +145,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val tracks by viewModel.tracks.collectAsState()
     val trash by viewModel.trash.collectAsState()
     val current by viewModel.currentTrack.collectAsState()
+    val lastSavedTrack by viewModel.lastSavedTrack.collectAsState()
     val message by viewModel.message.collectAsState()
     val sleepEndsAt by viewModel.sleepEndsAt.collectAsState()
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
@@ -185,6 +186,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     tracks = sortedTracks(tracks, sortMode, search),
                     allCount = tracks.size,
                     current = current,
+                    lastSavedTrack = lastSavedTrack,
                     sortMode = sortMode,
                     search = search,
                     onSearch = { search = it },
@@ -271,6 +273,7 @@ private fun LibraryScreen(
     tracks: List<AudioTrackEntity>,
     allCount: Int,
     current: AudioTrackEntity?,
+    lastSavedTrack: AudioTrackEntity? = null,
     sortMode: SortMode,
     search: String,
     onSearch: (String) -> Unit,
@@ -303,15 +306,6 @@ private fun LibraryScreen(
                 Text("${tracks.size} / $allCount", color = TextMuted, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                QuickAction("إزالة المكرر", Icons.Default.FilterAlt, onDuplicates, Modifier.weight(1f))
-                QuickAction("تحويل لفيديو", Icons.Default.Movie, onConverter, Modifier.weight(1f))
-                QuickAction("السلة", Icons.Default.DeleteOutline, onTrash, Modifier.weight(0.72f))
-                if (allCount > 0) QuickAction("المشغل", Icons.Default.GraphicEq, onOpenPlayer, Modifier.weight(0.72f))
-            }
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
                 if (tracks.isEmpty()) {
                     EmptyLibrary(onImport = onImport, modifier = Modifier.align(Alignment.Center))
@@ -339,8 +333,9 @@ private fun LibraryScreen(
                 }
             }
         }
-        if (current != null) {
-            ResumeCard(current, onResume, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 20.dp))
+        val resumeTrack = current ?: lastSavedTrack
+            if (resumeTrack != null) {
+                ResumeCard(resumeTrack, onResume, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 20.dp))
         }
     }
 }
@@ -368,18 +363,6 @@ private fun LibraryTopBar(onSettings: () -> Unit, onImport: () -> Unit) {
                 Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain)
             }
             Text("الإعدادات", color = TextMuted, fontSize = 9.sp)
-        }
-        Spacer(Modifier.width(4.dp))
-        Button(
-            onClick = onImport,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D263B), contentColor = Champagne),
-            border = androidx.compose.foundation.BorderStroke(1.dp, RoyalGold),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(13.dp)
-        ) {
-            Icon(Icons.Default.Add, null, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("استيراد", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -485,8 +468,72 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                 Text(formatSize(track.sizeBytes), color = TextMuted, fontSize = 9.sp)
             }
         }
-        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Default.DeleteOutline, "نقل إلى السلة", tint = Danger.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var menuOpen by remember { mutableStateOf(false) }
+        var renameOpen by remember { mutableStateOf(false) }
+        var newName by remember(track.title) { mutableStateOf(track.title) }
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.MoreVert, "خيارات", tint = Champagne, modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("مشاركة") },
+                    leadingIcon = { Icon(Icons.Default.Share, null, tint = Champagne) },
+                    onClick = {
+                        menuOpen = false
+                        runCatching {
+                            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "audio/*"
+                                putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.parse(track.uri))
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            ctx.startActivity(android.content.Intent.createChooser(share, "مشاركة الملف الصوتي"))
+                        }
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("تعديل الاسم") },
+                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = Champagne) },
+                    onClick = {
+                        menuOpen = false
+                        newName = track.title
+                        renameOpen = true
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("حذف", color = Danger) },
+                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = Danger) },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    }
+                )
+            }
+        }
+        if (renameOpen) {
+            AlertDialog(
+                onDismissRequest = { renameOpen = false },
+                title = { Text("تعديل الاسم", color = Champagne) },
+                text = {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        singleLine = true,
+                        label = { Text("الاسم الجديد") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { renameOpen = false }) {
+                        Text("حفظ", color = Champagne)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameOpen = false }) {
+                        Text("إلغاء", color = TextMuted)
+                    }
+                }
+            )
         }
     }
 }
@@ -804,21 +851,50 @@ private fun Waveform(playing: Boolean) {
 
 @Composable
 private fun PlayerControl(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, size: Int, onClick: () -> Unit, emphasized: Boolean = false, number: String? = null) {
+    val glassBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+        0.0f to Color(0xFF0E1A33),
+        0.48f to Color(0xFFB86B35),
+        1.0f to Color(0xFFF2C94C)
+    )
+    val rimBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+        listOf(Color(0x88FFFFFF), Color(0xFFD48242), Color(0xFFF6D365))
+    )
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(61.dp)) {
-        Surface(
-            onClick = onClick,
-            modifier = Modifier.size(size.dp),
-            color = if (emphasized) Color(0xFF1D263B) else Gem,
-            shape = CircleShape,
-            border = androidx.compose.foundation.BorderStroke(if (emphasized) 2.dp else 1.dp, if (emphasized) Champagne else DeepGold)
+        Box(
+            modifier = Modifier
+                .size(size.dp)
+                .clip(CircleShape)
+                .background(glassBrush)
+                .border(if (emphasized) 2.dp else 1.2.dp, rimBrush, CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = if (emphasized) Color(0xFFFFFBEB) else Champagne, modifier = Modifier.size(if (emphasized) 32.dp else 25.dp))
-                if (number != null) Text(number, color = Champagne, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp))
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .height(6.dp)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color(0xAAFF9A52), Color.Transparent)
+                        )
+                    )
+            )
+            Icon(
+                icon,
+                null,
+                tint = Color(0xFFFFFBEB),
+                modifier = Modifier.size(if (emphasized) 32.dp else 25.dp)
+            )
+            if (number != null) Text(
+                number,
+                color = Color(0xFFFFFBEB),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
+            )
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, color = TextMuted, fontSize = 9.sp, maxLines = 1)
+        Text(label, color = Champagne, fontSize = 9.sp, maxLines = 1)
     }
 }
 
@@ -1010,46 +1086,26 @@ private fun SettingsSheet(
         SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward) {
             Text("من ثانية واحدة إلى 86400 ثانية، ويتحدّث الرقم داخل أزرار المشغل.", color = TextMuted, fontSize = 10.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = skipInput,
-                    onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
-                    modifier = Modifier.weight(1f).height(58.dp),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 13.sp),
-                    label = { Text("الثواني", fontSize = 10.sp) },
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedLabelColor = Champagne)
-                )
-                GoldButton("تطبيق", Icons.Default.Check) { viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: 20) }
-                OutlinedButton(onClick = { skipInput = "20"; viewModel.setSkipSeconds(20) }, border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) { Text("20 ث", fontSize = 11.sp) }
-            }
-        }
-
-        SettingsSection("مؤقت النوم", Icons.Default.Bedtime) {
-            if (sleepEnd > System.currentTimeMillis()) {
-                Text("المؤقت نشط — المتبقي ${formatTime(sleepEnd - System.currentTimeMillis())}", color = Champagne, fontSize = 11.sp)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf(15, 30, 45, 60).forEach { minutes ->
-                    OutlinedButton(
-                        onClick = { viewModel.setSleepTimer(minutes) },
-                        modifier = Modifier.weight(1f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
-                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 7.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)
-                    ) { Text("$minutes د", fontSize = 10.sp) }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = minutesInput,
-                    onValueChange = { minutesInput = it.filter(Char::isDigit).take(6) },
-                    modifier = Modifier.weight(1f).height(58.dp),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    label = { Text("عدد الدقائق", fontSize = 10.sp) },
-                    textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 13.sp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055))
+                val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                        OutlinedTextField(
+                            value = skipInput,
+                            onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 60.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onDone = {
+                                    viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: 20)
+                                    kb?.hide()
+                                }
+                            ),
+                            textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 14.sp),
+                            label = { Text("ثوانٍ", fontSize = 11.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedLabelColor = Champagne)
+                        )
                 )
                 GoldButton("تفعيل", Icons.Default.Timer) { viewModel.setSleepTimer(minutesInput.toIntOrNull()?.coerceAtLeast(1) ?: 30) }
                 OutlinedButton(onClick = viewModel::cancelSleepTimer, border = androidx.compose.foundation.BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) { Text("إلغاء", fontSize = 11.sp) }
@@ -1079,17 +1135,29 @@ private fun PitchChoice(label: String, value: Int, current: Int, onClick: (Int) 
 
 @Composable
 private fun SettingsSection(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark)
             .border(0.8.dp, Color(0xFF283247), RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Icon(icon, null, tint = Champagne, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(7.dp))
-            Text(title, color = Champagne, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = Champagne, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                null,
+                tint = Champagne,
+                modifier = Modifier.size(20.dp)
+            )
         }
-        content()
+        if (expanded) {
+            content()
+        }
     }
 }
 

@@ -192,15 +192,45 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
             MediaItem.Builder().setMediaId(item.uri).setUri(Uri.parse(item.uri)).setMediaMetadata(metadata).build()
         }
         if (items.isEmpty()) return
+        _currentTrack.value?.let { prev ->
+            if (prev.uri != track.uri) {
+                val prevPos = controller.currentPosition.coerceAtLeast(0L)
+                lastTrackPrefs.edit()
+                    .putLong("pos_${prev.uri}", prevPos)
+                    .putString(LAST_TRACK_KEY, prev.uri)
+                    .putLong(LAST_POS_KEY, prevPos)
+                    .apply()
+                viewModelScope.launch { repository.updatePosition(prev.uri, prevPos) }
+            }
+        }
+        val savedPos = maxOf(
+            track.lastPositionMs.coerceAtLeast(0L),
+            lastTrackPrefs.getLong("pos_${track.uri}", 0L)
+        )
         _currentTrack.value = track
-        controller.setMediaItems(items, index, track.lastPositionMs.coerceAtLeast(0L))
+        lastTrackPrefs.edit()
+            .putString(LAST_TRACK_KEY, track.uri)
+            .putLong(LAST_POS_KEY, savedPos)
+            .apply()
+        controller.setMediaItems(items, index, savedPos)
         controller.prepare()
         controller.play()
     }
 
     fun togglePlayPause() {
         val player = _controller.value ?: return
-        if (player.isPlaying) player.pause() else {
+        if (player.isPlaying) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            _currentTrack.value?.let { cur ->
+                lastTrackPrefs.edit()
+                    .putLong("pos_${cur.uri}", pos)
+                    .putString(LAST_TRACK_KEY, cur.uri)
+                    .putLong(LAST_POS_KEY, pos)
+                    .apply()
+                viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
+            }
+            player.pause()
+        } else {
             if (player.mediaItemCount == 0) {
                 val track = tracks.value.firstOrNull() ?: return
                 playTrack(track, tracks.value)
@@ -209,13 +239,20 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekTo(positionMs: Long) {
-        _controller.value?.seekTo(positionMs.coerceAtLeast(0L))
+        val target = positionMs.coerceAtLeast(0L)
+        _controller.value?.seekTo(target)
+        currentTrack.value?.let { cur ->
+            viewModelScope.launch { repository.updatePosition(cur.uri, target) }
+        }
     }
 
     fun seekBy(seconds: Int) {
         val player = _controller.value ?: return
         val target = (player.currentPosition + seconds * 1_000L).coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
         player.seekTo(target)
+        currentTrack.value?.let { cur ->
+            viewModelScope.launch { repository.updatePosition(cur.uri, target) }
+        }
     }
 
     fun next(queue: List<AudioTrackEntity> = tracks.value) {
@@ -236,10 +273,6 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
 
     fun previous(queue: List<AudioTrackEntity> = tracks.value) {
         val player = _controller.value ?: return
-        if (player.currentPosition > 3_000L) {
-            player.seekTo(0L)
-            return
-        }
         val cur = currentTrack.value
         if (cur != null) {
             val pos = player.currentPosition.coerceAtLeast(0L)
@@ -331,9 +364,17 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun trashTrack(track: AudioTrackEntity) = viewModelScope.launch {
+        if (_currentTrack.value?.uri == track.uri) {
+            runCatching {
+                controller?.stop()
+                controller?.clearMediaItems()
+            }
+            _currentTrack.value = null
+            _isPlaying.value = false
+            _positionMs.value = 0L
+        }
         repository.trash(track)
-        if (_currentTrack.value?.uri == track.uri) _message.value = "نُقل المقطع إلى السلة؛ انتقل لمقطع آخر لمتابعة التشغيل"
-        else _message.value = "تم نقل المقطع إلى السلة"
+        _message.value = "تم نقل المقطع إلى السلة"
     }
 
     fun removeDuplicates() = viewModelScope.launch {
@@ -398,6 +439,16 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     fun clearMessage() { _message.value = null }
 
     override fun onCleared() {
+        _controller.value?.let { player ->
+            _currentTrack.value?.let { cur ->
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                lastTrackPrefs.edit()
+                    .putLong("pos_${cur.uri}", pos)
+                    .putString(LAST_TRACK_KEY, cur.uri)
+                    .putLong(LAST_POS_KEY, pos)
+                    .apply()
+            }
+        }
         controllerFuture?.let { MediaController.releaseFuture(it) }
         pollJob?.cancel()
         super.onCleared()
