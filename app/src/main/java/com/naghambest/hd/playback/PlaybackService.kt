@@ -1,0 +1,207 @@
+package com.naghambest.hd.playback
+
+import android.content.Intent
+import android.app.PendingIntent
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.naghambest.hd.data.NaghamDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private lateinit var player: ExoPlayer
+    private var mediaSession: MediaSession? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var sleepEndsAt = 0L
+    private var savedVolume = 1f
+    private var headsetTapCount = 0
+    private val headsetTapAction = Runnable {
+        when (headsetTapCount) {
+            1 -> if (player.isPlaying) player.pause() else player.play()
+            2 -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+            3 -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+        }
+        headsetTapCount = 0
+    }
+
+    private val persistPosition = object : Runnable {
+        override fun run() {
+            if (player.isPlaying) saveCurrentPosition()
+            handler.postDelayed(this, 2_000L)
+        }
+    }
+
+    private val sleepTick = object : Runnable {
+        override fun run() {
+            if (sleepEndsAt <= 0L) return
+            val left = sleepEndsAt - System.currentTimeMillis()
+            if (left <= 0L) {
+                player.volume = 0f
+                saveCurrentPosition()
+                player.pause()
+                player.volume = savedVolume
+                sleepEndsAt = 0L
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_SLEEP_END).apply()
+                return
+            }
+            if (left <= 5_000L) player.volume = (savedVolume * left / 5_000f).coerceIn(0f, savedVolume)
+            handler.postDelayed(this, 250L)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val skipMs = prefs.getInt(KEY_SKIP_SECONDS, 20).coerceIn(1, 86_400) * 1_000L
+        player = ExoPlayer.Builder(this)
+            .setSeekBackIncrementMs(skipMs)
+            .setSeekForwardIncrementMs(skipMs)
+            .build()
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build(),
+            true
+        )
+        player.setWakeMode(C.WAKE_MODE_LOCAL)
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) saveCurrentPosition()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                val position = if (reason == Player.DISCONTINUITY_REASON_SEEK) newPosition else oldPosition
+                val uri = position.mediaItem?.mediaId ?: return
+                serviceScope.launch {
+                    runCatching { NaghamDatabase.get(this@PlaybackService).audioDao().updatePosition(uri, position.positionMs.coerceAtLeast(0L)) }
+                }
+            }
+        })
+        val activityIntent = Intent(this, com.naghambest.hd.MainActivity::class.java)
+        val sessionActivity = PendingIntent.getActivity(this, 0, activityIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        mediaSession = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivity)
+            .setCallback(object : MediaSession.Callback {
+                override fun onMediaButtonEvent(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    intent: Intent
+                ): Boolean {
+                    val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+                    val supported = event.keyCode in setOf(
+                        KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                        KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE
+                    )
+                    if (!supported) return false
+                    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            headsetTapCount = (headsetTapCount + 1).coerceAtMost(3)
+                            handler.removeCallbacks(headsetTapAction)
+                            handler.postDelayed(headsetTapAction, 420L)
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_NEXT -> { player.seekToNextMediaItem(); return true }
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { player.seekToPreviousMediaItem(); return true }
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); return true }
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); return true }
+                    }
+                    return false
+                }
+            })
+            .build()
+        handler.post(persistPosition)
+
+        sleepEndsAt = prefs.getLong(KEY_SLEEP_END, 0L)
+        if (sleepEndsAt > System.currentTimeMillis()) handler.post(sleepTick)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_SET_SLEEP -> setSleepTimer(intent.getIntExtra(EXTRA_MINUTES, 0))
+            ACTION_CANCEL_SLEEP -> cancelSleepTimer()
+            ACTION_SET_SKIP -> {
+                val seconds = intent.getIntExtra(EXTRA_SECONDS, 20).coerceIn(1, 86_400)
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_SKIP_SECONDS, seconds).apply()
+                player.setSeekBackIncrementMs(seconds * 1_000L)
+                player.setSeekForwardIncrementMs(seconds * 1_000L)
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun setSleepTimer(minutes: Int) {
+        handler.removeCallbacks(sleepTick)
+        if (minutes <= 0) return cancelSleepTimer()
+        savedVolume = player.volume.coerceIn(0f, 1f)
+        sleepEndsAt = System.currentTimeMillis() + minutes * 60_000L
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong(KEY_SLEEP_END, sleepEndsAt).apply()
+        handler.post(sleepTick)
+    }
+
+    private fun cancelSleepTimer() {
+        handler.removeCallbacks(sleepTick)
+        sleepEndsAt = 0L
+        player.volume = savedVolume
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_SLEEP_END).apply()
+    }
+
+    private fun saveCurrentPosition() {
+        val uri = player.currentMediaItem?.mediaId ?: return
+        val position = player.currentPosition.coerceAtLeast(0L)
+        serviceScope.launch {
+            runCatching { NaghamDatabase.get(this@PlaybackService).audioDao().updatePosition(uri, position) }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        saveCurrentPosition()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        saveCurrentPosition()
+        mediaSession?.run {
+            player.release()
+            release()
+        } ?: player.release()
+        serviceScope.cancel()
+        mediaSession = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_SET_SLEEP = "com.naghambest.hd.action.SET_SLEEP"
+        const val ACTION_CANCEL_SLEEP = "com.naghambest.hd.action.CANCEL_SLEEP"
+        const val ACTION_SET_SKIP = "com.naghambest.hd.action.SET_SKIP"
+        const val EXTRA_MINUTES = "minutes"
+        const val EXTRA_SECONDS = "seconds"
+        const val PREFS = "nagham_preferences"
+        const val KEY_SKIP_SECONDS = "skip_seconds"
+        const val KEY_SLEEP_END = "sleep_end"
+    }
+}

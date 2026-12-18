@@ -1,0 +1,1287 @@
+package com.naghambest.hd
+
+import android.graphics.BitmapFactory
+import android.app.Activity
+import android.content.IntentSender
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.naghambest.hd.data.AudioTrackEntity
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private val Obsidian = Color(0xFF030407)
+private val SurfaceDark = Color(0xFF0A0D15)
+private val CardDark = Color(0xFF0B0F18)
+private val Champagne = Color(0xFFF5DEB3)
+private val RoyalGold = Color(0xFFD4AF37)
+private val DeepGold = Color(0xFF997324)
+private val TextMain = Color(0xFFF1F5F9)
+private val TextMuted = Color(0xFF94A3B8)
+private val Gem = Color(0xFF141A28)
+private val GemActive = Color(0xFF26324D)
+private val Danger = Color(0xFFFB7185)
+
+private enum class AppPage { LIBRARY, PLAYER, TRASH, CONVERTER }
+
+private enum class SortMode(val title: String, val key: Int) {
+    NEWEST_DEVICE("الأحدث تنزيلاً على الهاتف", 0),
+    OLDEST_DEVICE("الأقدم تنزيلاً على الهاتف", 1),
+    NEWEST_MODIFIED("الأحدث في تاريخ تعديل الملف", 2),
+    OLDEST_MODIFIED("الأقدم في تاريخ تعديل الملف", 3),
+    NEWEST_METADATA("الأحدث حسب التاريخ المكتوب في الملف", 4),
+    OLDEST_METADATA("الأقدم حسب التاريخ المكتوب في الملف", 5),
+    DOWNLOADS_NEWEST("مجلد التنزيلات الأحدث أولاً", 6),
+    NAME_ASC("الاسم تصاعدي (أ - ي)", 7),
+    NAME_DESC("الاسم تنازلي (ي - أ)", 8),
+    LONGEST("الأطول مدة أولاً", 9),
+    SHORTEST("الأقصر مدة أولاً", 10),
+    BIGGEST("الأكبر حجماً أولاً", 11);
+
+    companion object {
+        fun fromKey(key: Int) = entries.firstOrNull { it.key == key } ?: NEWEST_DEVICE
+    }
+}
+
+private fun sortedTracks(source: List<AudioTrackEntity>, sort: SortMode, query: String): List<AudioTrackEntity> {
+    val filtered = if (query.isBlank()) source else source.filter { it.title.contains(query.trim(), ignoreCase = true) }
+    return when (sort) {
+        SortMode.NEWEST_DEVICE -> filtered.sortedByDescending { it.dateAddedSec }
+        SortMode.OLDEST_DEVICE -> filtered.sortedBy { it.dateAddedSec }
+        SortMode.NEWEST_MODIFIED -> filtered.sortedByDescending { it.dateModifiedSec }
+        SortMode.OLDEST_MODIFIED -> filtered.sortedBy { it.dateModifiedSec }
+        SortMode.NEWEST_METADATA -> filtered.sortedByDescending { it.metadataDateMs ?: it.dateAddedSec * 1_000L }
+        SortMode.OLDEST_METADATA -> filtered.sortedBy { it.metadataDateMs ?: it.dateAddedSec * 1_000L }
+        SortMode.DOWNLOADS_NEWEST -> filtered.sortedWith(
+            compareByDescending<AudioTrackEntity> { it.relativePath.contains("download", true) }
+                .thenByDescending { it.dateAddedSec }
+        )
+        SortMode.NAME_ASC -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        SortMode.NAME_DESC -> filtered.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.title })
+        SortMode.LONGEST -> filtered.sortedByDescending { it.durationMs }
+        SortMode.SHORTEST -> filtered.sortedBy { it.durationMs }
+        SortMode.BIGGEST -> filtered.sortedByDescending { it.sizeBytes }
+    }
+}
+
+@Composable
+fun NaghamTheme(content: @Composable () -> Unit) {
+    val scheme = darkColorScheme(
+        primary = Champagne,
+        onPrimary = Obsidian,
+        secondary = RoyalGold,
+        onSecondary = Obsidian,
+        background = Obsidian,
+        onBackground = TextMain,
+        surface = SurfaceDark,
+        onSurface = TextMain,
+        error = Danger
+    )
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+@Composable
+fun NaghamApp(viewModel: NaghamViewModel) {
+    val context = LocalContext.current
+    val tracks by viewModel.tracks.collectAsState()
+    val trash by viewModel.trash.collectAsState()
+    val current by viewModel.currentTrack.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val sleepEndsAt by viewModel.sleepEndsAt.collectAsState()
+    var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var sortMode by rememberSaveable {
+        mutableStateOf(SortMode.fromKey(context.getSharedPreferences("nagham_preferences", 0).getInt("sort_mode", 0)))
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.importUris(uris)
+    }
+    val artworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) viewModel.saveArtwork(uri)
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val selectSort: (SortMode) -> Unit = { mode ->
+        sortMode = mode
+        if (mode == SortMode.NEWEST_METADATA || mode == SortMode.OLDEST_METADATA) viewModel.refreshMetadataDates()
+    }
+    BackHandler(enabled = settingsOpen || page != AppPage.LIBRARY) {
+        if (settingsOpen) settingsOpen = false else page = AppPage.LIBRARY
+    }
+
+    LaunchedEffect(sortMode) {
+        context.getSharedPreferences("nagham_preferences", 0).edit().putInt("sort_mode", sortMode.key).apply()
+    }
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) {
+            snackbar.showSnackbar(message!!)
+            viewModel.clearMessage()
+        }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Box(Modifier.fillMaxSize().background(Obsidian)) {
+            when (page) {
+                AppPage.LIBRARY -> LibraryScreen(
+                    tracks = sortedTracks(tracks, sortMode, search),
+                    allCount = tracks.size,
+                    current = current,
+                    sortMode = sortMode,
+                    search = search,
+                    onSearch = { search = it },
+                    onSort = selectSort,
+                    onSettings = { settingsOpen = true },
+                    onImport = { importLauncher.launch(arrayOf("audio/*")) },
+                    onTrackClick = { selected -> viewModel.playTrack(selected, sortedTracks(tracks, sortMode, "")); page = AppPage.PLAYER },
+                    onDelete = viewModel::trashTrack,
+                    onDuplicates = viewModel::removeDuplicates,
+                    onTrash = { page = AppPage.TRASH },
+                    onConverter = { page = AppPage.CONVERTER },
+                    onResume = {
+                        current?.let { viewModel.playTrack(it, sortedTracks(tracks, sortMode, "")); page = AppPage.PLAYER }
+                    },
+                    sleepEndsAt = sleepEndsAt,
+                    onCancelSleep = viewModel::cancelSleepTimer,
+                    onOpenPlayer = { page = AppPage.PLAYER }
+                )
+                AppPage.PLAYER -> PlayerScreen(
+                    viewModel = viewModel,
+                    tracks = sortedTracks(tracks, sortMode, ""),
+                    current = current,
+                    libraryCount = tracks.size,
+                    onLibrary = { page = AppPage.LIBRARY },
+                    onSettings = { settingsOpen = true },
+                    onAdd = { importLauncher.launch(arrayOf("audio/*")) },
+                    onArtwork = { artworkLauncher.launch("image/*") },
+                    onTimeSettings = { settingsOpen = true }
+                )
+                AppPage.TRASH -> TrashScreen(
+                    items = trash,
+                    onBack = { page = AppPage.LIBRARY },
+                    onRestore = viewModel::restoreTrack,
+                    onDelete = { item, askConsent -> viewModel.deleteForever(item, askConsent) },
+                    onCompleteDelete = viewModel::completePermanentDelete,
+                    onCompleteBulkDelete = viewModel::completeBulkPermanentDelete,
+                    onEmpty = { requestConsent -> viewModel.emptyTrash(requestConsent) }
+                )
+                AppPage.CONVERTER -> ConverterScreen(
+                    tracks = tracks,
+                    onBack = { page = AppPage.LIBRARY },
+                    onImportAudio = { importLauncher.launch(arrayOf("audio/*")) }
+                )
+            }
+
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                snackbar = { data ->
+                    Snackbar(
+                        containerColor = Color(0xFF182033),
+                        contentColor = Champagne,
+                        shape = RoundedCornerShape(14.dp),
+                        snackbarData = data
+                    )
+                }
+            )
+        }
+
+        if (settingsOpen) {
+            ModalBottomSheet(
+                onDismissRequest = { settingsOpen = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = SurfaceDark,
+                contentColor = TextMain,
+                dragHandle = { BottomSheetDefaults.DragHandle(color = DeepGold) }
+            ) {
+                SettingsSheet(
+                    viewModel = viewModel,
+                    current = current,
+                    libraryCount = tracks.size,
+                    sortMode = sortMode,
+                    onSort = selectSort,
+                    onClose = { settingsOpen = false },
+                    onOpenTrash = { settingsOpen = false; page = AppPage.TRASH }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(
+    tracks: List<AudioTrackEntity>,
+    allCount: Int,
+    current: AudioTrackEntity?,
+    sortMode: SortMode,
+    search: String,
+    onSearch: (String) -> Unit,
+    onSort: (SortMode) -> Unit,
+    onSettings: () -> Unit,
+    onImport: () -> Unit,
+    onTrackClick: (AudioTrackEntity) -> Unit,
+    onDelete: (AudioTrackEntity) -> Unit,
+    onDuplicates: () -> Unit,
+    onTrash: () -> Unit,
+    onConverter: () -> Unit,
+    onResume: () -> Unit,
+    sleepEndsAt: Long,
+    onCancelSleep: () -> Unit,
+    onOpenPlayer: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            LibraryTopBar(onSettings, onImport)
+            SortBar(sortMode, onSort)
+            if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
+            SearchField(search, onSearch)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("قائمة الموسيقى", color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("${tracks.size} / $allCount", color = TextMuted, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                QuickAction("إزالة المكرر", Icons.Default.FilterAlt, onDuplicates, Modifier.weight(1f))
+                QuickAction("تحويل لفيديو", Icons.Default.Movie, onConverter, Modifier.weight(1f))
+                QuickAction("السلة", Icons.Default.DeleteOutline, onTrash, Modifier.weight(0.72f))
+                if (allCount > 0) QuickAction("المشغل", Icons.Default.GraphicEq, onOpenPlayer, Modifier.weight(0.72f))
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+                if (tracks.isEmpty()) {
+                    EmptyLibrary(onImport = onImport, modifier = Modifier.align(Alignment.Center))
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = if (current != null) 104.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        itemsIndexed(tracks, key = { _, item -> item.uri }) { _, item ->
+                            AudioRow(
+                                track = item,
+                                isCurrent = item.uri == current?.uri,
+                                onClick = { onTrackClick(item) },
+                                onDelete = { onDelete(item) }
+                            )
+                        }
+                    }
+                    FastScroller(
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(24.dp),
+                        listState = listState,
+                        itemCount = tracks.size
+                    )
+                }
+            }
+        }
+        if (current != null) {
+            ResumeCard(current, onResume, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun LibraryTopBar(onSettings: () -> Unit, onImport: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(47.dp).clip(RoundedCornerShape(15.dp)).background(CardDark)
+                .border(1.dp, RoyalGold, RoundedCornerShape(15.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(29.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("نغم الأفضل", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            Text("مكتبتك الصوتية المحفوظة بالكامل", color = TextMuted, fontSize = 10.sp)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconButton(onClick = onSettings, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain)
+            }
+            Text("الإعدادات", color = TextMuted, fontSize = 9.sp)
+        }
+        Spacer(Modifier.width(4.dp))
+        Button(
+            onClick = onImport,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D263B), contentColor = Champagne),
+            border = androidx.compose.foundation.BorderStroke(1.dp, RoyalGold),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(13.dp)
+        ) {
+            Icon(Icons.Default.Add, null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("استيراد", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SortBar(sortMode: SortMode, onSort: (SortMode) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF101624))
+            .border(1.dp, DeepGold.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+            .clickable { expanded = true }.padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Sort, null, tint = Champagne, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("الترتيب حسب", color = TextMuted, fontSize = 11.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(sortMode.title, color = Champagne, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Icon(Icons.Default.ExpandMore, null, tint = RoyalGold)
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.background(SurfaceDark).heightIn(max = 440.dp)) {
+            SortMode.entries.forEach { mode ->
+                DropdownMenuItem(
+                    text = { Text(mode.title, color = if (mode == sortMode) Champagne else TextMain, fontSize = 13.sp) },
+                    leadingIcon = if (mode == sortMode) ({ Icon(Icons.Default.Check, null, tint = RoyalGold) }) else null,
+                    onClick = { onSort(mode); expanded = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchField(value: String, onValue: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValue,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp).heightIn(min = 48.dp),
+        placeholder = { Text("ابحث عن مقطع صوتي...", color = TextMuted, fontSize = 13.sp) },
+        leadingIcon = { Icon(Icons.Default.Search, null, tint = Champagne) },
+        trailingIcon = if (value.isNotEmpty()) ({ IconButton(onClick = { onValue("") }) { Icon(Icons.Default.Close, "مسح", tint = TextMuted) } }) else null,
+        singleLine = true,
+        textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 13.sp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = RoyalGold,
+            unfocusedBorderColor = Color(0xFF283247),
+            focusedContainerColor = SurfaceDark,
+            unfocusedContainerColor = SurfaceDark,
+            cursorColor = Champagne,
+            focusedTextColor = TextMain,
+            unfocusedTextColor = TextMain
+        ),
+        shape = RoundedCornerShape(14.dp)
+    )
+}
+
+@Composable
+private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(37.dp),
+        color = Gem,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(0.7.dp, Color(0xFF29344A))
+    ) {
+        Row(Modifier.padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Icon(icon, null, tint = Champagne, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, color = TextMain, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+            .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
+            .border(if (isCurrent) 1.dp else 0.6.dp, if (isCurrent) Champagne else Color(0xFF202A3C), RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
+                .background(if (isCurrent) Color(0xFF27324A) else Gem),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.MusicNote, null, tint = if (isCurrent) Champagne else TextMuted, modifier = Modifier.size(23.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(track.title, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(color = if (track.lastPositionMs > 500L) Color(0xFF26324D) else Color(0xFF182231), shape = RoundedCornerShape(6.dp)) {
+                    Text(
+                        if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد",
+                        color = if (track.lastPositionMs > 500L) Champagne else TextMuted,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+                Text(formatTime(track.durationMs), color = TextMuted, fontSize = 9.sp)
+                Text(formatSize(track.sizeBytes), color = TextMuted, fontSize = 9.sp)
+            }
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.DeleteOutline, "نقل إلى السلة", tint = Danger.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
+@Composable
+private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundation.lazy.LazyListState, itemCount: Int) {
+    val scope = rememberCoroutineScope()
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val scrollFraction by remember(itemCount) {
+        derivedStateOf {
+            if (itemCount <= 1) 0f else (listState.firstVisibleItemIndex.toFloat() / (itemCount - 1)).coerceIn(0f, 1f)
+        }
+    }
+    Column(modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }, modifier = Modifier.size(23.dp)) {
+            Icon(Icons.Default.KeyboardArrowUp, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
+        }
+        BoxWithConstraints(
+            Modifier.weight(1f).fillMaxWidth().pointerInput(itemCount) {
+                detectVerticalDragGestures(
+                    onDragStart = { point ->
+                        dragging = true
+                        dragFraction = (point.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragFraction = (dragFraction + dragAmount / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        scope.launch { if (itemCount > 0) listState.scrollToItem((dragFraction * (itemCount - 1)).roundToInt()) }
+                    }
+                )
+            },
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(Color(0xFF273247)))
+            val fraction = if (dragging) dragFraction else scrollFraction
+            val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
+            Box(
+                Modifier.offset(y = available * fraction).width(13.dp).height(35.dp)
+                    .clip(RoundedCornerShape(7.dp)).background(Brush.verticalGradient(listOf(Champagne, RoyalGold)))
+                    .border(1.dp, Champagne, RoundedCornerShape(7.dp))
+            )
+        }
+        IconButton(onClick = { scope.launch { if (itemCount > 0) listState.animateScrollToItem(itemCount - 1) } }, modifier = Modifier.size(23.dp)) {
+            Icon(Icons.Default.KeyboardArrowDown, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
+@Composable
+private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(17.dp)),
+        color = Color(0xFF151C2A),
+        shape = RoundedCornerShape(17.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold)
+    ) {
+        Row(Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.History, null, tint = Champagne, modifier = Modifier.size(25.dp))
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text("آخر مقطع صوتي كنت تستمع إليه", color = TextMuted, fontSize = 10.sp)
+                Text(track.title, color = Champagne, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("توقفت عند ${formatTime(track.lastPositionMs)}", color = TextMuted, fontSize = 9.sp)
+            }
+            Button(
+                onClick = onClick,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26324D), contentColor = Champagne),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(11.dp)
+            ) { Text("متابعة الاستماع", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerBanner(endAt: Long, onCancel: () -> Unit) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(endAt) { while (endAt > System.currentTimeMillis()) { now = System.currentTimeMillis(); delay(1_000L) } }
+    val seconds = ((endAt - now).coerceAtLeast(0L) / 1000L)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF141923))
+            .border(1.dp, DeepGold, RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Bedtime, null, tint = Champagne, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("مؤقت النوم نشط · ${formatTime(seconds * 1000L)}", color = Champagne, fontSize = 11.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text("إلغاء المؤقت", color = Danger, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibrary(onImport: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(25.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.LibraryMusic, null, tint = DeepGold, modifier = Modifier.size(64.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("مكتبتك الصوتية جاهزة", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text("امنح إذن الوصول للصوتيات أو استورد ملفاتك يدوياً.", color = TextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(14.dp))
+        GoldButton("استيراد ملفات صوتية", Icons.Default.Add, onClick = onImport)
+    }
+}
+
+@Composable
+private fun PlayerScreen(
+    viewModel: NaghamViewModel,
+    tracks: List<AudioTrackEntity>,
+    current: AudioTrackEntity?,
+    libraryCount: Int,
+    onLibrary: () -> Unit,
+    onSettings: () -> Unit,
+    onAdd: () -> Unit,
+    onArtwork: () -> Unit,
+    onTimeSettings: () -> Unit
+) {
+    val position by viewModel.position.collectAsState()
+    val duration by viewModel.duration.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
+    val pitch by viewModel.pitchLevel.collectAsState()
+    val speed by viewModel.speed.collectAsState()
+    val muted by viewModel.muted.collectAsState()
+    val repeat by viewModel.repeatOne.collectAsState()
+    val artworkPath by viewModel.artworkPath.collectAsState()
+    val skip by viewModel.skipSeconds.collectAsState()
+    val context = LocalContext.current
+    val localView = LocalView.current
+    val bitmap = remember(artworkPath) {
+        artworkPath?.let { runCatching { BitmapFactory.decodeFile(it)?.asImageBitmap() }.getOrNull() }
+    }
+    var showTimeDrawer by rememberSaveable { mutableStateOf(false) }
+    var showCoverDialog by rememberSaveable { mutableStateOf(false) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var sliderPosition by remember(position) { mutableFloatStateOf(position.toFloat()) }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(Gem).padding(3.dp)) {
+                Surface(onClick = {}, color = Color(0xFF26324D), shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
+                    Text("المشغل", color = Champagne, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 9.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                Surface(onClick = onLibrary, color = Color.Transparent, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
+                    Text("المكتبة ($libraryCount)", color = TextMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 9.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onAdd, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.AddCircleOutline, "إضافة صوتيات", tint = Champagne) }
+            IconButton(onClick = onSettings, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain) }
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 15.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(25.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF101725), Color(0xFF080B12), Color(0xFF1A2030))))
+                    .border(1.2.dp, RoyalGold, RoundedCornerShape(25.dp))
+                    .clickable { showCoverDialog = true }
+                    .pointerInput(current?.uri, tracks) {
+                        var drag = 0f
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { change, amount -> drag += amount; change.consume() },
+                            onDragEnd = {
+                                if (drag > 55f) viewModel.previous(tracks)
+                                else if (drag < -55f) viewModel.next(tracks)
+                                drag = 0f
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    androidx.compose.foundation.Image(bitmap, "غلاف المقطع", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(104.dp).clip(RoundedCornerShape(24.dp)).background(Gem).border(1.5.dp, Champagne, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(65.dp))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(current?.title ?: "نغم الأفضل", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(if (current != null) "المقطع ${(tracks.indexOfFirst { it.uri == current.uri } + 1).coerceAtLeast(1)} من ${tracks.size}" else "مكتبتك الصوتية", color = TextMuted, fontSize = 11.sp)
+                    }
+                }
+                Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
+                    Icon(Icons.Default.PhotoCamera, null, tint = Champagne, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(Modifier.height(13.dp))
+            Waveform(isPlaying)
+            Spacer(Modifier.height(7.dp))
+            AnimatedVisibility(showTimeDrawer) {
+                TimeJumpDrawer(
+                    currentPosition = position,
+                    duration = duration.takeIf { it > 0L } ?: (current?.durationMs ?: 0L),
+                    onJump = { h, m, s -> viewModel.seekTo((h * 3_600L + m * 60L + s) * 1_000L); showTimeDrawer = false }
+                )
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showTimeDrawer = !showTimeDrawer }, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Gem).border(1.dp, DeepGold, RoundedCornerShape(14.dp))) {
+                    Icon(Icons.Default.Schedule, "ضبط الوقت", tint = Champagne)
+                }
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${formatTime(position)} / ${formatTime(duration.takeIf { it > 0 } ?: current?.durationMs ?: 0L)}", color = Champagne, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("الوقت المنقضي / المدة الكاملة", color = TextMuted, fontSize = 9.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (repeat) GemActive else Gem).border(1.dp, if (repeat) Champagne else DeepGold, RoundedCornerShape(14.dp))) {
+                    Icon(Icons.Default.RepeatOne, "تكرار المقطع", tint = if (repeat) Champagne else TextMuted)
+                }
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Slider(
+                value = sliderPosition.coerceIn(0f, (duration.takeIf { it > 0 } ?: current?.durationMs ?: 1L).toFloat().coerceAtLeast(1f)),
+                onValueChange = { sliderPosition = it },
+                onValueChangeFinished = { viewModel.seekTo(sliderPosition.toLong()) },
+                valueRange = 0f..(duration.takeIf { it > 0 } ?: current?.durationMs ?: 1L).toFloat().coerceAtLeast(1f),
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp).drawBehind {
+                    val y = size.height / 2f
+                    drawLine(
+                        brush = Brush.horizontalGradient(listOf(Color(0xFF475569), Color(0xFFCBD5E1), Champagne, RoyalGold)),
+                        start = Offset(0f, y), end = Offset(size.width, y),
+                        strokeWidth = 6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = Champagne,
+                    activeTrackColor = Color.Transparent,
+                    inactiveTrackColor = Color.Transparent
+                )
+            )
+            }
+            Text("شريط التمرير", color = TextMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.Start).padding(start = 6.dp))
+            Spacer(Modifier.height(12.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                PlayerControl("-$skip ث", Icons.Default.Replay, 56, { viewModel.seekBy(-skip) }, number = skip.toString())
+                PlayerControl("السابق", Icons.Default.SkipPrevious, 56, { viewModel.previous(tracks) })
+                PlayerControl(if (isPlaying) "إيقاف مؤقت" else "تشغيل", if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, 68, viewModel::togglePlayPause, emphasized = true)
+                PlayerControl("التالي", Icons.Default.SkipNext, 56, { viewModel.next(tracks) })
+                PlayerControl("+$skip ث", Icons.Default.Forward, 56, { viewModel.seekBy(skip) }, number = skip.toString())
+            }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceDark).padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomPlayerAction(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "كتم الصوت", viewModel::toggleMute)
+                BottomPlayerAction(Icons.Default.Settings, "الإعدادات", onSettings)
+                BottomPlayerAction(Icons.Default.Timer, "ضبط الوقت", { showTimeDrawer = !showTimeDrawer })
+                BottomPlayerAction(Icons.Default.Fullscreen, "ملء الشاشة") {
+                    fullscreen = !fullscreen
+                    val activityWindow = (localView.context as? android.app.Activity)?.window
+                    if (fullscreen) {
+                        activityWindow?.decorView?.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+                    } else activityWindow?.decorView?.systemUiVisibility = 0
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+    if (showCoverDialog) {
+        AlertDialog(
+            onDismissRequest = { showCoverDialog = false },
+            containerColor = SurfaceDark,
+            title = { Text("صورة واجهة المشغل", color = Champagne) },
+            text = { Text("اختر صورة من الاستديو ليتم نسخها وحفظها محلياً داخل التطبيق، أو أزل الصورة للعودة إلى الأيقونة الافتراضية.", color = TextMuted, fontSize = 13.sp) },
+            confirmButton = { TextButton(onClick = { showCoverDialog = false; onArtwork() }) { Text("استيراد صورة من الاستديو", color = Champagne) } },
+            dismissButton = { TextButton(onClick = { viewModel.clearArtwork(); showCoverDialog = false }) { Text("إزالة الصورة", color = Danger) } }
+        )
+    }
+}
+
+@Composable
+private fun Waveform(playing: Boolean) {
+    val phase = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(playing) {
+        if (playing) {
+            while (true) {
+                phase.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+                phase.animateTo(0f, tween(900, easing = FastOutSlowInEasing))
+            }
+        } else {
+            phase.snapTo(0f)
+        }
+    }
+    Canvas(Modifier.fillMaxWidth().height(42.dp)) {
+        val colors = listOf(Color(0xFF64748B), Color(0xFFCBD5E1), Champagne, RoyalGold, Color(0xFFCBD5E1), Champagne, RoyalGold)
+        val barWidth = size.width / 18f
+        for (i in 0 until 7) {
+            val factor = if (playing) (0.28f + 0.72f * kotlin.math.abs(kotlin.math.sin(phase.value * Math.PI + i * 0.78)).toFloat()) else 0.22f + (i % 3) * 0.04f
+            val height = size.height * factor
+            val x = size.width * (i + 1) / 8f
+            drawRoundRect(
+                brush = Brush.verticalGradient(listOf(colors[i], colors[i].copy(alpha = 0.35f))),
+                topLeft = Offset(x - barWidth / 2f, (size.height - height) / 2f),
+                size = Size(barWidth, height),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerControl(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, size: Int, onClick: () -> Unit, emphasized: Boolean = false, number: String? = null) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(61.dp)) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(size.dp),
+            color = if (emphasized) Color(0xFF1D263B) else Gem,
+            shape = CircleShape,
+            border = androidx.compose.foundation.BorderStroke(if (emphasized) 2.dp else 1.dp, if (emphasized) Champagne else DeepGold)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = if (emphasized) Color(0xFFFFFBEB) else Champagne, modifier = Modifier.size(if (emphasized) 32.dp else 25.dp))
+                if (number != null) Text(number, color = Champagne, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp))
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = TextMuted, fontSize = 9.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun BottomPlayerAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Gem), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Champagne, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = TextMuted, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun TimeJumpDrawer(currentPosition: Long, duration: Long, onJump: (Long, Long, Long) -> Unit) {
+    var hours by remember { mutableStateOf("0") }
+    var minutes by remember { mutableStateOf("0") }
+    var seconds by remember { mutableStateOf("0") }
+    val maxDuration = duration.coerceAtLeast(0L)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color(0xFF121A28))
+            .border(1.dp, DeepGold, RoundedCornerShape(15.dp)).padding(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column { Text("التقدم الحالي", color = TextMuted, fontSize = 9.sp); Text(formatTime(currentPosition), color = Champagne, fontSize = 12.sp) }
+            Column(horizontalAlignment = Alignment.End) { Text("مدة المقطع الكاملة", color = TextMuted, fontSize = 9.sp); Text(formatTime(maxDuration), color = Champagne, fontSize = 12.sp) }
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TimeField("ساعة", hours, { hours = it }, Modifier.weight(1f))
+            TimeField("دقيقة", minutes, { minutes = it }, Modifier.weight(1f))
+            TimeField("ثانية", seconds, { seconds = it }, Modifier.weight(1f))
+            Button(
+                onClick = {
+                    val h = hours.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                    val m = minutes.toLongOrNull()?.coerceIn(0L, 59L) ?: 0L
+                    val s = seconds.toLongOrNull()?.coerceIn(0L, 59L) ?: 0L
+                    val target = h * 3_600L + m * 60L + s
+                    if (maxDuration <= 0L || target * 1_000L <= maxDuration) onJump(h, m, s)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26324D), contentColor = Champagne),
+                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 12.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("انتقال", fontSize = 11.sp) }
+        }
+    }
+}
+
+@Composable
+private fun TimeField(label: String, value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, color = TextMuted, fontSize = 9.sp)
+        OutlinedTextField(
+            value = value,
+            onValueChange = { onValue(it.filter(Char::isDigit).take(6)) },
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 12.sp),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedContainerColor = SurfaceDark, unfocusedContainerColor = SurfaceDark),
+            shape = RoundedCornerShape(9.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsSheet(
+    viewModel: NaghamViewModel,
+    current: AudioTrackEntity?,
+    libraryCount: Int,
+    sortMode: SortMode,
+    onSort: (SortMode) -> Unit,
+    onClose: () -> Unit,
+    onOpenTrash: () -> Unit
+) {
+    val pitch by viewModel.pitchLevel.collectAsState()
+    val speed by viewModel.speed.collectAsState()
+    val skip by viewModel.skipSeconds.collectAsState()
+    val sleepEnd by viewModel.sleepEndsAt.collectAsState()
+    var skipInput by remember(skip) { mutableStateOf(skip.toString()) }
+    var minutesInput by remember { mutableStateOf("30") }
+    var deleteArmed by remember { mutableStateOf(false) }
+    var emptyLibraryConfirm by remember { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(deleteArmed) {
+        if (deleteArmed) {
+            delay(4_000L)
+            deleteArmed = false
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        Text("الإعدادات", color = Champagne, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.align(Alignment.CenterHorizontally))
+
+        SettingsSection("المقطع الصوتي الحالي", Icons.Default.MusicNote) {
+            Text(current?.title ?: "لا يوجد مقطع قيد الاختيار", color = TextMain, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = viewModel::shareCurrentFile,
+                    enabled = current != null,
+                    modifier = Modifier.weight(1f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne, disabledContentColor = TextMuted)
+                ) { Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("مشاركة الملف الصوتي", fontSize = 11.sp) }
+                Button(
+                    onClick = { current?.let(viewModel::trashTrack); onClose() },
+                    enabled = current != null,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF451D2A), contentColor = Color(0xFFFFC6CF), disabledContainerColor = Gem),
+                    shape = RoundedCornerShape(11.dp)
+                ) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("نقل إلى السلة", fontSize = 11.sp) }
+            }
+        }
+
+        SettingsSection("إدارة المكتبة", Icons.Default.LibraryMusic) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("عدد الملفات في المكتبة", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(libraryCount.toString(), color = Champagne, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f), border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) {
+                    Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("فتح السلة", fontSize = 11.sp)
+                }
+                Button(
+                    onClick = { if (deleteArmed) { viewModel.trashAll(); deleteArmed = false } else deleteArmed = true },
+                    modifier = Modifier.weight(1.25f),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (deleteArmed) Color(0xFF722B37) else Color(0xFF451D2A), contentColor = Color(0xFFFFCCD3)),
+                    shape = RoundedCornerShape(10.dp)
+                ) { Text(if (deleteArmed) "اضغط ثانية للتأكيد" else "حذف جميع الملفات", fontSize = 11.sp) }
+            }
+            if (deleteArmed) Text("سيتم نقل الملفات كلها إلى سلة المهملات خلال 4 ثوانٍ؛ لن تُحذف من الهاتف.", color = Danger, fontSize = 10.sp)
+        }
+
+        SettingsSection("الترتيب حسب", Icons.Default.Sort) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Gem).clickable { sortExpanded = true }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(sortMode.title, color = Champagne, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.ExpandMore, null, tint = RoyalGold)
+                DropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }, modifier = Modifier.background(SurfaceDark).heightIn(max = 440.dp)) {
+                    SortMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = { Text(mode.title, color = if (mode == sortMode) Champagne else TextMain, fontSize = 12.sp) },
+                            leadingIcon = if (mode == sortMode) ({ Icon(Icons.Default.Check, null, tint = RoyalGold) }) else null,
+                            onClick = { onSort(mode); sortExpanded = false }
+                        )
+                    }
+                }
+            }
+            Text("القائمة العائمة أعلى المكتبة تستخدم خيار الترتيب نفسه فوراً.", color = TextMuted, fontSize = 10.sp)
+        }
+
+        SettingsSection("طبقات الصوت — مستقلة عن السرعة", Icons.Default.GraphicEq) {
+            Text("اختر طبقة صوت مستقلة مع المحافظة على زمن المقطع وسرعة التشغيل.", color = TextMuted, fontSize = 10.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PitchChoice("خفض أوضح", -2, pitch, viewModel::setPitch, Modifier.weight(1f))
+                PitchChoice("خفض خفيف", -1, pitch, viewModel::setPitch, Modifier.weight(1f))
+                PitchChoice("رفع خفيف", 1, pitch, viewModel::setPitch, Modifier.weight(1f))
+                PitchChoice("رفع أوضح", 2, pitch, viewModel::setPitch, Modifier.weight(1f))
+            }
+            OutlinedButton(onClick = { viewModel.setPitch(0) }, modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) {
+                Text("إعادة ضبط الطبقة · طبيعية", fontSize = 11.sp)
+            }
+        }
+
+        SettingsSection("سرعة التشغيل — مستقلة عن الطبقة", Icons.Default.Speed) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("السرعة", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(String.format(Locale.US, "%.2f×", speed), color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            Slider(
+                value = speed,
+                onValueChange = viewModel::setSpeed,
+                valueRange = 0.75f..1.50f,
+                steps = 14,
+                colors = SliderDefaults.colors(thumbColor = Champagne, activeTrackColor = RoyalGold, inactiveTrackColor = Color(0xFF344055))
+            )
+            OutlinedButton(onClick = { viewModel.setSpeed(1f) }, modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) {
+                Text("إعادة السرعة إلى 1.00×", fontSize = 11.sp)
+            }
+        }
+
+        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward) {
+            Text("من ثانية واحدة إلى 86400 ثانية، ويتحدّث الرقم داخل أزرار المشغل.", color = TextMuted, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = skipInput,
+                    onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
+                    modifier = Modifier.weight(1f).height(58.dp),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 13.sp),
+                    label = { Text("الثواني", fontSize = 10.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedLabelColor = Champagne)
+                )
+                GoldButton("تطبيق", Icons.Default.Check) { viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: 20) }
+                OutlinedButton(onClick = { skipInput = "20"; viewModel.setSkipSeconds(20) }, border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) { Text("20 ث", fontSize = 11.sp) }
+            }
+        }
+
+        SettingsSection("مؤقت النوم", Icons.Default.Bedtime) {
+            if (sleepEnd > System.currentTimeMillis()) {
+                Text("المؤقت نشط — المتبقي ${formatTime(sleepEnd - System.currentTimeMillis())}", color = Champagne, fontSize = 11.sp)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf(15, 30, 45, 60).forEach { minutes ->
+                    OutlinedButton(
+                        onClick = { viewModel.setSleepTimer(minutes) },
+                        modifier = Modifier.weight(1f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 7.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)
+                    ) { Text("$minutes د", fontSize = 10.sp) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = minutesInput,
+                    onValueChange = { minutesInput = it.filter(Char::isDigit).take(6) },
+                    modifier = Modifier.weight(1f).height(58.dp),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    label = { Text("عدد الدقائق", fontSize = 10.sp) },
+                    textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 13.sp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055))
+                )
+                GoldButton("تفعيل", Icons.Default.Timer) { viewModel.setSleepTimer(minutesInput.toIntOrNull()?.coerceAtLeast(1) ?: 30) }
+                OutlinedButton(onClick = viewModel::cancelSleepTimer, border = androidx.compose.foundation.BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) { Text("إلغاء", fontSize = 11.sp) }
+            }
+            Text("عند انتهاء المؤقت يتوقف الصوت تدريجياً، ويحفظ موضع الاستماع.", color = TextMuted, fontSize = 10.sp)
+        }
+
+        Text("نغم الأفضل HD · إصدار 1.0.0", color = TextMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun PitchChoice(label: String, value: Int, current: Int, onClick: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = { onClick(value) },
+        modifier = modifier.height(58.dp),
+        color = if (current == value) GemActive else Gem,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(if (current == value) 1.4.dp else 0.7.dp, if (current == value) Champagne else Color(0xFF344055))
+    ) {
+        Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(if (value > 0) "+$value" else value.toString(), color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(label, color = TextMuted, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark)
+            .border(0.8.dp, Color(0xFF283247), RoundedCornerShape(16.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Champagne, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(title, color = Champagne, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        content()
+    }
+}
+
+@Composable
+private fun TrashScreen(
+    items: List<AudioTrackEntity>,
+    onBack: () -> Unit,
+    onRestore: (AudioTrackEntity) -> Unit,
+    onDelete: (AudioTrackEntity, (IntentSender) -> Unit) -> Unit,
+    onCompleteDelete: (AudioTrackEntity) -> Unit,
+    onCompleteBulkDelete: (List<String>) -> Unit,
+    onEmpty: ((IntentSender, List<String>) -> Unit) -> Unit
+) {
+    var confirmEmpty by remember { mutableStateOf(false) }
+    var awaitingDelete by remember { mutableStateOf<AudioTrackEntity?>(null) }
+    var awaitingBulkDelete by remember { mutableStateOf<List<String>?>(null) }
+    val deletePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val selected = awaitingDelete
+        val bulk = awaitingBulkDelete
+        awaitingDelete = null
+        awaitingBulkDelete = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            if (selected != null) onCompleteDelete(selected)
+            if (bulk != null) onCompleteBulkDelete(bulk)
+        }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "عودة", tint = Champagne) }
+            Column(Modifier.weight(1f)) {
+                Text("سلة المهملات", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("${items.size} ملف · يمكن استعادة موضع الاستماع", color = TextMuted, fontSize = 10.sp)
+            }
+            TextButton(onClick = { confirmEmpty = true }, enabled = items.isNotEmpty()) { Text("إفراغ السلة", color = Danger, fontSize = 11.sp) }
+        }
+        if (items.isEmpty()) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Default.DeleteSweep, null, tint = DeepGold, modifier = Modifier.size(64.dp))
+                Text("السلة فارغة", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                items(items, key = { it.uri }) { item ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardDark).border(0.7.dp, Color(0xFF283247), RoundedCornerShape(14.dp)).padding(11.dp)) {
+                        Text(item.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("السبب: ${item.trashReason} · الموضع المحفوظ: ${formatTime(item.lastPositionMs)}", color = TextMuted, fontSize = 10.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onRestore(item) }, modifier = Modifier.weight(1f), border = androidx.compose.foundation.BorderStroke(1.dp, RoyalGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) {
+                                Icon(Icons.Default.Restore, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("استعادة", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                onDelete(item) { sender ->
+                                    awaitingDelete = item
+                                    deletePermissionLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+                                }
+                            }, modifier = Modifier.weight(1f), border = androidx.compose.foundation.BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) {
+                                Icon(Icons.Default.DeleteForever, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("حذف نهائي", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (confirmEmpty) {
+        AlertDialog(
+            onDismissRequest = { confirmEmpty = false },
+            containerColor = SurfaceDark,
+            title = { Text("إفراغ سلة المهملات؟", color = Champagne) },
+            text = { Text("سيحاول التطبيق حذف الملفات الأصلية نهائياً من الهاتف. قد يطلب أندرويد موافقتك على دفعات للملفات المحمية.", color = TextMuted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEmpty = false
+                    onEmpty { sender, uris ->
+                        awaitingBulkDelete = uris
+                        deletePermissionLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+                    }
+                }) { Text("حذف نهائي", color = Danger) }
+            },
+            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("إلغاء", color = TextMuted) } }
+        )
+    }
+}
+
+@Composable
+private fun ConverterScreen(tracks: List<AudioTrackEntity>, onBack: () -> Unit, onImportAudio: () -> Unit) {
+    var selected by remember(tracks) { mutableStateOf(tracks.firstOrNull()) }
+    var expanded by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var status by remember { mutableStateOf("اختر مقطعاً صوتياً ثم ابدأ التحويل إلى MP4") }
+    var converting by remember { mutableStateOf(false) }
+    var conversionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val createVideo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { destination ->
+        if (destination != null && selected != null) {
+            converting = true
+            progress = 0f
+            status = "جارٍ إنشاء فيديو HD..."
+            conversionJob = scope.launch {
+                val result = runCatching {
+                    com.naghambest.hd.converter.AudioVideoConverter.export(
+                        context = context,
+                        audioUri = Uri.parse(selected!!.uri),
+                        title = selected!!.title,
+                        destination = destination,
+                        onProgress = { value -> progress = value }
+                    )
+                }
+                converting = false
+                status = if (result.isSuccess) "اكتمل حفظ الفيديو بنجاح" else "تعذر التحويل: ${result.exceptionOrNull()?.localizedMessage ?: "خطأ في الترميز"}"
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "عودة", tint = Champagne) }
+            Text("تحويل الصوت إلى فيديو", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(22.dp))
+        SettingsSection("اختيار المقطع الصوتي", Icons.Default.AudioFile) {
+            OutlinedButton(onClick = onImportAudio, modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) {
+                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("اختيار ملف صوتي من الجهاز", fontSize = 11.sp)
+            }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Gem).clickable { expanded = true }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(selected?.title ?: "اختيار من القائمة", color = TextMain, fontSize = 13.sp)
+                    Text(selected?.let { "المدة ${formatTime(it.durationMs)} · ${formatSize(it.sizeBytes)}" } ?: "لا توجد ملفات محددة", color = TextMuted, fontSize = 10.sp)
+                }
+                Icon(Icons.Default.ExpandMore, null, tint = Champagne)
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.background(SurfaceDark).heightIn(max = 400.dp)) {
+                    tracks.forEach { track ->
+                        DropdownMenuItem(text = { Text(track.title, color = TextMain, fontSize = 12.sp) }, onClick = { selected = track; expanded = false })
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(13.dp))
+        SettingsSection("إعداد الفيديو HD", Icons.Default.Movie) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.HighQuality, null, tint = Champagne)
+                Spacer(Modifier.width(7.dp))
+                Text("1280 × 720 · MP4 · خلفية متدرجة وعنوان المقطع", color = TextMain, fontSize = 11.sp)
+            }
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape), color = RoyalGold, trackColor = Color(0xFF2A3549))
+            Text(if (converting) "${(progress * 100).roundToInt()}%" else status, color = TextMuted, fontSize = 11.sp)
+            GoldButton(if (converting) "جارٍ التحويل..." else "تحويل إلى فيديو HD", Icons.Default.Movie, enabled = selected != null && !converting) {
+                selected?.let { createVideo.launch("${it.title}.mp4") }
+            }
+            if (converting) {
+                OutlinedButton(
+                    onClick = { conversionJob?.cancel(); converting = false; status = "تم إلغاء التحويل" },
+                    modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, Danger),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)
+                ) { Text("إلغاء التحويل", fontSize = 11.sp) }
+            }
+            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold), colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)) { Text("العودة لقائمة الموسيقى") }
+            Text("يحافظ ملف MP4 الناتج على الصوت الأصلي ويضيف خلفية ثابتة بتدرج ملكي.", color = TextMuted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun GoldButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D263B), contentColor = Champagne, disabledContainerColor = Gem, disabledContentColor = TextMuted),
+        border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Icon(icon, null, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    val total = (milliseconds.coerceAtLeast(0L) / 1_000L)
+    val hours = total / 3_600L
+    val minutes = (total % 3_600L) / 60L
+    val seconds = total % 60L
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
