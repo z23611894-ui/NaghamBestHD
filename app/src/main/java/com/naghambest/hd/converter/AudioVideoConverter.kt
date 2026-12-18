@@ -86,7 +86,7 @@ object AudioVideoConverter {
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(videoMuxerTrack == -1) { "تم تغيير تنسيق الفيديو أكثر من مرة" }
                             videoMuxerTrack = muxer!!.addTrack(encoder.outputFormat)
-                            muxer.start()
+                            muxer!!.start()
                             muxerStarted = true
                         }
                         outputIndex >= 0 -> {
