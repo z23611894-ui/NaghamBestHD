@@ -204,7 +204,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         val cur = currentTrack.value
         if (cur != null) {
             val pos = player.currentPosition.coerceAtLeast(0L)
-            viewModelScope.launch { dao.updatePosition(cur.uri, pos) }
+            viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
         }
         if (queue.isNotEmpty()) {
             val currentIndex = queue.indexOfFirst { it.uri == cur?.uri }
@@ -224,7 +224,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         val cur = currentTrack.value
         if (cur != null) {
             val pos = player.currentPosition.coerceAtLeast(0L)
-            viewModelScope.launch { dao.updatePosition(cur.uri, pos) }
+            viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
         }
         if (queue.isNotEmpty()) {
             val currentIndex = queue.indexOfFirst { it.uri == cur?.uri }
