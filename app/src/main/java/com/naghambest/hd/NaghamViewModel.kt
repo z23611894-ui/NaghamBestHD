@@ -201,20 +201,37 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
 
     fun next(queue: List<AudioTrackEntity> = tracks.value) {
         val player = _controller.value ?: return
-        if (player.hasNextMediaItem()) player.seekToNextMediaItem()
-        else if (queue.isNotEmpty()) {
-            val currentIndex = queue.indexOfFirst { it.uri == currentTrack.value?.uri }
-            playTrack(queue[(currentIndex + 1).mod(queue.size)], queue)
+        val cur = currentTrack.value
+        if (cur != null) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            viewModelScope.launch { dao.updatePosition(cur.uri, pos) }
+        }
+        if (queue.isNotEmpty()) {
+            val currentIndex = queue.indexOfFirst { it.uri == cur?.uri }
+            val nextTrack = queue[(currentIndex + 1).mod(queue.size)]
+            playTrack(nextTrack, queue)
+        } else if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
         }
     }
 
     fun previous(queue: List<AudioTrackEntity> = tracks.value) {
         val player = _controller.value ?: return
-        if (player.currentPosition > 3_000L) player.seekTo(0L)
-        else if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
-        else if (queue.isNotEmpty()) {
-            val currentIndex = queue.indexOfFirst { it.uri == currentTrack.value?.uri }
-            playTrack(queue[(currentIndex - 1).mod(queue.size)], queue)
+        if (player.currentPosition > 3_000L) {
+            player.seekTo(0L)
+            return
+        }
+        val cur = currentTrack.value
+        if (cur != null) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            viewModelScope.launch { dao.updatePosition(cur.uri, pos) }
+        }
+        if (queue.isNotEmpty()) {
+            val currentIndex = queue.indexOfFirst { it.uri == cur?.uri }
+            val prevTrack = queue[(currentIndex - 1).mod(queue.size)]
+            playTrack(prevTrack, queue)
+        } else if (player.hasPreviousMediaItem()) {
+            player.seekToPreviousMediaItem()
         }
     }
 

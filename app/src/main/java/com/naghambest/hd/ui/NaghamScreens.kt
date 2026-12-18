@@ -292,7 +292,6 @@ private fun LibraryScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             LibraryTopBar(onSettings, onImport)
-            SortBar(sortMode, onSort)
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
             SearchField(search, onSearch)
             Row(
@@ -341,7 +340,7 @@ private fun LibraryScreen(
             }
         }
         if (current != null) {
-            ResumeCard(current, onResume, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp))
+            ResumeCard(current, onResume, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 20.dp))
         }
     }
 }
@@ -543,13 +542,21 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
 private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(52.dp).shadow(12.dp, RoundedCornerShape(26.dp)),
-        color = Color(0xFF151C2A),
-        shape = RoundedCornerShape(26.dp),
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, DeepGold)
+        modifier = modifier.size(58.dp).shadow(18.dp, RoundedCornerShape(29.dp)),
+        color = Color(0xFF1F2418),
+        shape = RoundedCornerShape(29.dp),
+        border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFD1D5DB))
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.History, null, tint = Champagne, modifier = Modifier.size(26.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(Color(0xBBD97706), Color(0x55554A2A), Color(0xFF1E2417)),
+                    radius = 78f
+                )
+            )
+        ) {
+            Icon(Icons.Default.History, null, tint = Color(0xFFFEF3C7), modifier = Modifier.size(30.dp))
         }
     }
 }
@@ -635,7 +642,7 @@ private fun PlayerScreen(
             IconButton(onClick = onSettings, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain) }
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 15.dp),
+            Modifier.fillMaxSize().padding(horizontal = 15.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(10.dp))
