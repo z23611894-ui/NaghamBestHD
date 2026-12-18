@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 class NaghamViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     private val repository: AudioRepository = (application as NaghamApplication).repository
-    private val prefs = application.getSharedPreferences("nagham_prefs", android.content.Context.MODE_PRIVATE)
+    private val lastTrackPrefs: android.content.SharedPreferences = application.getSharedPreferences("nagham_prefs", android.content.Context.MODE_PRIVATE)
     private val LAST_TRACK_KEY = "last_played_uri"
     private val LAST_POS_KEY = "last_played_pos_ms"
     private val _lastSavedTrack = MutableStateFlow<AudioTrackEntity?>(null)
@@ -64,9 +64,9 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     val speed: StateFlow<Float> = _speed.asStateFlow()
     private val _skipSeconds = MutableStateFlow(prefs.getInt(PlaybackService.KEY_SKIP_SECONDS, 20).coerceIn(1, 86_400))
     val skipSeconds: StateFlow<Int> = _skipSeconds.asStateFlow()
-    private val _sleepEndsAt = MutableStateFlow(prefs.getLong(PlaybackService.KEY_SLEEP_END, 0L))
+    private val _sleepEndsAt = MutableStateFlow(lastTrackPrefs.getLong(PlaybackService.KEY_SLEEP_END, 0L))
     val sleepEndsAt: StateFlow<Long> = _sleepEndsAt.asStateFlow()
-    private val _artworkPath = MutableStateFlow<String?>(prefs.getString("artwork_path", null))
+    private val _artworkPath = MutableStateFlow<String?>(lastTrackPrefs.getString("artwork_path", null))
     val artworkPath: StateFlow<String?> = _artworkPath.asStateFlow()
     private val _muted = MutableStateFlow(false)
     val muted: StateFlow<Boolean> = _muted.asStateFlow()
@@ -82,12 +82,12 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            val savedUri = prefs.getString(LAST_TRACK_KEY, null)
+            val savedUri = lastTrackPrefs.getString(LAST_TRACK_KEY, null)
             if (!savedUri.isNullOrBlank()) {
                 tracks.collect { list ->
                     val found = list.firstOrNull { it.uri == savedUri }
                     if (found != null) {
-                        val pos = prefs.getLong(LAST_POS_KEY, found.lastPositionMs)
+                        val pos = lastTrackPrefs.getLong(LAST_POS_KEY, found.lastPositionMs)
                         _lastSavedTrack.value = found.copy(lastPositionMs = pos)
                     }
                 }
@@ -97,7 +97,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             tracks.collect { latest ->
                 if (_currentTrack.value == null) {
-                    val lastUri = prefs.getString("last_track_uri", null)
+                    val lastUri = lastTrackPrefs.getString("last_track_uri", null)
                     _currentTrack.value = latest.firstOrNull { it.uri == lastUri }
                 }
             }
@@ -133,7 +133,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                             val track = tracks.value.firstOrNull { it.uri == mediaItem?.mediaId }
                             _currentTrack.value = track
                             if (track != null) {
-                                prefs.edit().putString("last_track_uri", track.uri).apply()
+                                lastTrackPrefs.edit().putString("last_track_uri", track.uri).apply()
                                 _position.value = mediaController.currentPosition.coerceAtLeast(0L)
                             }
                         }
@@ -145,7 +145,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                         pendingQueue = null
                         playTrack(queue.firstOrNull { it.uri == uri } ?: return@addListener, queue)
                     }
-                    val lastUri = prefs.getString("last_track_uri", null)
+                    val lastUri = lastTrackPrefs.getString("last_track_uri", null)
                     _currentTrack.value = tracks.value.firstOrNull { it.uri == mediaController.currentMediaItem?.mediaId }
                         ?: tracks.value.firstOrNull { it.uri == lastUri }
                 }
@@ -173,7 +173,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playTrack(track: AudioTrackEntity, queue: List<AudioTrackEntity> = tracks.value) {
-        prefs.edit().putString(LAST_TRACK_KEY, track.uri).putLong(LAST_POS_KEY, track.lastPositionMs).apply()
+        lastTrackPrefs.edit().putString(LAST_TRACK_KEY, track.uri).putLong(LAST_POS_KEY, track.lastPositionMs).apply()
         _lastSavedTrack.value = track
         val controller = _controller.value
         if (controller == null) {
@@ -280,7 +280,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     fun setSkipSeconds(seconds: Int) {
         val value = seconds.coerceIn(1, 86_400)
         _skipSeconds.value = value
-        prefs.edit().putInt(PlaybackService.KEY_SKIP_SECONDS, value).apply()
+        lastTrackPrefs.edit().putInt(PlaybackService.KEY_SKIP_SECONDS, value).apply()
         runCatching {
             app.startService(Intent(app, PlaybackService::class.java)
                 .setAction(PlaybackService.ACTION_SET_SKIP)
@@ -318,14 +318,14 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     fun saveArtwork(uri: Uri) = viewModelScope.launch {
         repository.saveArtwork(uri)?.let {
             _artworkPath.value = it
-            prefs.edit().putString("artwork_path", it).apply()
+            lastTrackPrefs.edit().putString("artwork_path", it).apply()
             _message.value = "تم حفظ صورة واجهة المشغل على الجهاز"
         } ?: run { _message.value = "تعذر حفظ الصورة" }
     }
 
     fun clearArtwork() {
         _artworkPath.value = null
-        prefs.edit().remove("artwork_path").apply()
+        lastTrackPrefs.edit().remove("artwork_path").apply()
         runCatching { java.io.File(app.filesDir, "player-artwork.jpg").delete() }
         _message.value = "تمت إزالة صورة الغلاف"
     }
