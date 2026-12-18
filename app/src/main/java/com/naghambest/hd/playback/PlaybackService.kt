@@ -42,7 +42,7 @@ class PlaybackService : MediaSessionService() {
     private val persistPosition = object : Runnable {
         override fun run() {
             if (player.isPlaying) saveCurrentPosition()
-            handler.postDelayed(this, 2_000L)
+            handler.postDelayed(this, 1_000L)
         }
     }
 
