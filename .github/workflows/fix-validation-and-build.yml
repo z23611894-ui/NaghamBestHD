@@ -1,0 +1,67 @@
+name: Fix validation and start APK build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  fix-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Fix sleep timer validation
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path(".github/workflows/repair-playback-and-build-v2.yml")
+          if not p.is_file():
+              raise SystemExit("ERROR: Original build workflow not found")
+
+          s = p.read_text(encoding="utf-8")
+          old = '"viewModel.cancelSleepTimer"'
+          new = '"viewModel::cancelSleepTimer"'
+
+          if old in s:
+              s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("SUCCESS: Validation corrected")
+          elif new in s:
+              print("OK: Validation is already corrected")
+          else:
+              raise SystemExit("ERROR: Expected validation text not found")
+
+          if old in p.read_text(encoding="utf-8"):
+              raise SystemExit("ERROR: Old validation text remains")
+          PY
+
+      - name: Save correction to GitHub
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/repair-playback-and-build-v2.yml
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Fix sleep timer validation"
+            git push origin HEAD:main
+          else
+            echo "Correction already exists"
+          fi
+
+      - name: Start original APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run repair-playback-and-build-v2.yml --ref main
+          echo "APK BUILD WORKFLOW DISPATCHED"
