@@ -1,0 +1,623 @@
+
+name: Repair Playback and Build APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nagham-repair-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repair-and-build:
+    name: Repair Audio and Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Apply all audio repairs
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          BASE = Path("app/src/main/java/com/naghambest/hd")
+
+          def read(name):
+              p = BASE / name
+              if not p.exists():
+                  raise SystemExit("MISSING FILE: " + str(p))
+              return p.read_text(encoding="utf-8")
+
+          def replace_one(source, pattern, replacement, label):
+              matches = list(re.finditer(pattern, source, re.S | re.M))
+              if len(matches) != 1:
+                  raise SystemExit(
+                      f"SAFE STOP: {label}: expected 1 match, found {len(matches)}"
+                  )
+              return source[:matches[0].start()] + replacement + source[matches[0].end():]
+
+          # ==================================================
+          # 1. EXACT DUPLICATE DETECTION: SHA-256
+          # ==================================================
+
+          repo = read("data/AudioRepository.kt")
+
+          duplicate_pattern = (
+              r"^    suspend fun removeDuplicates\(\): Int = "
+              r"withContext\(Dispatchers\.IO\) \{.*?"
+              r"^    suspend fun saveArtwork\("
+          )
+
+          duplicate_replacement = r'''    suspend fun removeDuplicates(): Int = withContext(Dispatchers.IO) {
+                  // لا نعتمد على تشابه الاسم أو المدة.
+                  // الحجم مجرد فلتر أولي، والبصمة تؤكد تطابق المحتوى.
+                  val groups = dao.allOnce()
+                      .asSequence()
+                      .filter { !it.isTrashed && it.sizeBytes > 0L }
+                      .sortedBy { it.dateAddedSec }
+                      .groupBy { it.sizeBytes }
+                      .values
+                      .filter { it.size > 1 }
+
+                  val duplicates = mutableListOf<String>()
+                  var checked = 0
+
+                  for (group in groups) {
+                      val firstByHash = mutableMapOf<String, String>()
+
+                      for (track in group) {
+                          val hash = contentSha256(track.uri) ?: continue
+
+                          if (firstByHash.putIfAbsent(hash, track.uri) != null) {
+                              duplicates.add(track.uri)
+                          }
+
+                          checked++
+                          if (checked % 3 == 0) kotlinx.coroutines.yield()
+                      }
+                  }
+
+                  // الاحتفاظ بأول نسخة سليمة ونقل النسخ المتطابقة فقط للسلة.
+                  val uniqueDuplicates = duplicates.distinct()
+                  val now = System.currentTimeMillis()
+
+                  uniqueDuplicates.forEach { uri ->
+                      dao.moveToTrash(
+                          uri,
+                          "ملف مكرر - تطابق محتوى SHA-256",
+                          now
+                      )
+                  }
+
+                  uniqueDuplicates.size
+              }
+
+              private fun contentSha256(uri: String): String? {
+                  val input = runCatching {
+                      context.contentResolver.openInputStream(Uri.parse(uri))
+                  }.getOrNull() ?: return null
+
+                  return runCatching {
+                      val digest = java.security.MessageDigest.getInstance("SHA-256")
+
+                      input.use { stream ->
+                          val buffer = ByteArray(64 * 1024)
+
+                          while (true) {
+                              val count = stream.read(buffer)
+                              if (count < 0) break
+                              if (count > 0) digest.update(buffer, 0, count)
+                          }
+                      }
+
+                      digest.digest().joinToString("") {
+                          "%02x".format(it.toInt() and 0xff)
+                      }
+                  }.getOrNull()
+              }
+
+              suspend fun saveArtwork('''
+
+          repo = replace_one(
+              repo,
+              duplicate_pattern,
+              duplicate_replacement,
+              "SHA256 duplicate detector"
+          )
+
+          # ==================================================
+          # 2. PLAYBACK SERVICE: SAVE AND RESTORE EACH TRACK
+          # ==================================================
+
+          service = read("playback/PlaybackService.kt")
+
+          required_imports = [
+              "import kotlinx.coroutines.Job",
+              "import kotlinx.coroutines.withContext",
+              "import kotlinx.coroutines.sync.Mutex",
+              "import kotlinx.coroutines.sync.withLock"
+          ]
+
+          for imp in required_imports:
+              if imp not in service:
+                  service = service.replace(
+                      "import kotlinx.coroutines.launch",
+                      "import kotlinx.coroutines.launch\n" + imp,
+                      1
+                  )
+
+          property_marker = (
+              "    private val serviceScope = "
+              "CoroutineScope(SupervisorJob() + Dispatchers.IO)\n"
+          )
+
+          if "positionWriteMutex" not in service:
+              if property_marker not in service:
+                  raise SystemExit("Cannot locate serviceScope")
+              service = service.replace(
+                  property_marker,
+                  property_marker +
+                  "    private val positionWriteMutex = Mutex()\n"
+                  "    private var restorePositionJob: Job? = null\n",
+                  1
+              )
+
+          # Replace the old discontinuity handler.
+          listener_pattern = (
+              r"^        player\.addListener\(object : Player\.Listener \{"
+              r".*?^        \}\)\n"
+          )
+
+          listener_replacement = '''        player.addListener(object : Player.Listener {
+
+              override fun onIsPlayingChanged(isPlaying: Boolean) {
+                  if (!isPlaying) saveCurrentPosition()
+              }
+
+              override fun onPositionDiscontinuity(
+                  oldPosition: Player.PositionInfo,
+                  newPosition: Player.PositionInfo,
+                  reason: Int
+              ) {
+                  val oldId = oldPosition.mediaItem?.mediaId
+                  val newId = newPosition.mediaItem?.mediaId
+
+                  // حفظ المقطع القديم قبل استعادة المقطع الجديد.
+                  val oldSave = oldId?.let {
+                      persistPositionFor(it, oldPosition.positionMs)
+                  }
+
+                  if (newId != null && newId != oldId) {
+                      restoreSavedPosition(newId, oldSave)
+                  } else if (newId != null) {
+                      persistPositionFor(newId, newPosition.positionMs)
+                  }
+              }
+          })
+          '''
+
+          service = replace_one(
+              service,
+              listener_pattern,
+              listener_replacement,
+              "Playback discontinuity listener"
+          )
+
+          # Replace position saving with per-track persistence.
+          save_pattern = (
+              r"^    private fun saveCurrentPosition\(\) \{.*?"
+              r"^    \}\n\n    override fun onTaskRemoved"
+          )
+
+          save_replacement = '''    private fun saveCurrentPosition(): Job? {
+                  val uri = player.currentMediaItem?.mediaId ?: return null
+                  return persistPositionFor(uri, player.currentPosition)
+              }
+
+              private fun persistPositionFor(
+                  mediaId: String,
+                  positionMs: Long
+              ): Job {
+                  val safePosition = positionMs.coerceAtLeast(0L)
+
+                  // حفظ سريع مستقل لكل ملف قبل كتابة قاعدة البيانات.
+                  getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
+                      .edit()
+                      .putLong("pos_$mediaId", safePosition)
+                      .putString("last_track_uri", mediaId)
+                      .putString("last_played_uri", mediaId)
+                      .putLong("last_played_pos_ms", safePosition)
+                      .apply()
+
+                  // تسلسل عمليات الكتابة لمنع وصول كتابة قديمة بعد كتابة أحدث.
+                  return serviceScope.launch {
+                      positionWriteMutex.withLock {
+                          runCatching {
+                              NaghamDatabase.get(this@PlaybackService)
+                                  .audioDao()
+                                  .updatePosition(mediaId, safePosition)
+                          }
+                      }
+                  }
+              }
+
+              private fun restoreSavedPosition(
+                  mediaId: String,
+                  afterSave: Job? = null
+              ) {
+                  restorePositionJob?.cancel()
+
+                  restorePositionJob = serviceScope.launch {
+                      // انتظر حفظ موضع الملف السابق أولاً.
+                      afterSave?.join()
+
+                      val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
+                      val key = "pos_$mediaId"
+
+                      val databasePosition = runCatching {
+                          NaghamDatabase.get(this@PlaybackService)
+                              .audioDao()
+                              .byUri(mediaId)
+                              ?.lastPositionMs ?: 0L
+                      }.getOrDefault(0L)
+
+                      // تفضيل الحفظ المحلي الحديث، ثم قاعدة البيانات.
+                      val target = if (prefs.contains(key)) {
+                          prefs.getLong(key, 0L)
+                      } else {
+                          databasePosition
+                      }.coerceAtLeast(0L)
+
+                      prefs.edit()
+                          .putString("last_track_uri", mediaId)
+                          .putString("last_played_uri", mediaId)
+                          .putLong("last_played_pos_ms", target)
+                          .apply()
+
+                      withContext(Dispatchers.Main.immediate) {
+                          // لا تطبق موضع ملف قديم على ملف انتقل إليه المستخدم لاحقاً.
+                          if (player.currentMediaItem?.mediaId != mediaId) {
+                              return@withContext
+                          }
+
+                          val duration = player.duration
+                          val safeTarget = if (duration > 0L) {
+                              target.coerceAtMost((duration - 1000L).coerceAtLeast(0L))
+                          } else {
+                              target
+                          }
+
+                          // لا تستبدل موضعاً اختاره المستخدم يدوياً أثناء الاستعادة.
+                          if (safeTarget > 0L && player.currentPosition < 1500L) {
+                              player.seekTo(safeTarget)
+                          }
+                      }
+                  }
+              }
+
+              override fun onTaskRemoved'''
+
+          service = replace_one(
+              service,
+              save_pattern,
+              save_replacement,
+              "Per-track position persistence"
+          )
+
+          service = service.replace(
+              '        const val PREFS = "nagham_preferences"',
+              '        const val PREFS = "nagham_preferences"\n'
+              '        const val POSITION_PREFS = "nagham_prefs"',
+              1
+          )
+
+          # Wait for the final save before cancelling the service scope.
+          destroy_pattern = (
+              r"^    override fun onDestroy\(\) \{.*?"
+              r"^    \}\n\n    companion object"
+          )
+
+          destroy_replacement = '''    override fun onDestroy() {
+                  handler.removeCallbacksAndMessages(null)
+
+                  val finalSave = saveCurrentPosition()
+
+                  mediaSession?.run {
+                      player.release()
+                      release()
+                  } ?: player.release()
+
+                  mediaSession = null
+
+                  serviceScope.launch {
+                      finalSave?.join()
+                      serviceScope.cancel()
+                  }
+
+                  super.onDestroy()
+              }
+
+              companion object'''
+
+          service = replace_one(
+              service,
+              destroy_pattern,
+              destroy_replacement,
+              "Safe service shutdown"
+          )
+
+          # ==================================================
+          # 3. VIEWMODEL: SAVE POSITION ON NEXT / PREVIOUS / SEEK
+          # ==================================================
+
+          vm = read("NaghamViewModel.kt")
+
+          helper_marker = "    fun seekTo(positionMs: Long) {"
+
+          position_helper = '''    private fun saveTrackPosition(
+                  track: AudioTrackEntity,
+                  positionMs: Long
+              ) {
+                  val safePosition = positionMs.coerceAtLeast(0L)
+
+                  lastTrackPrefs.edit()
+                      .putLong("pos_${track.uri}", safePosition)
+                      .putString(LAST_TRACK_KEY, track.uri)
+                      .putLong(LAST_POS_KEY, safePosition)
+                      .apply()
+
+                  viewModelScope.launch {
+                      repository.updatePosition(track.uri, safePosition)
+                  }
+              }
+
+          '''
+
+          if "private fun saveTrackPosition(" not in vm:
+              if vm.count(helper_marker) != 1:
+                  raise SystemExit("Cannot locate ViewModel seek function")
+              vm = vm.replace(helper_marker, position_helper + helper_marker, 1)
+
+          seek_old = '''currentTrack.value?.let { cur ->
+                      viewModelScope.launch { repository.updatePosition(cur.uri, target) }
+                  }'''
+
+          seek_new = '''currentTrack.value?.let { cur ->
+                      saveTrackPosition(cur, target)
+                  }'''
+
+          if seek_old in vm:
+              if vm.count(seek_old) != 2:
+                  raise SystemExit("Unexpected number of seek position blocks")
+              vm = vm.replace(seek_old, seek_new)
+
+          next_old = '''        if (cur != null) {
+                      val pos = player.currentPosition.coerceAtLeast(0L)
+                      viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
+                  }'''
+
+          next_new = '''        if (cur != null) {
+                      val pos = player.currentPosition.coerceAtLeast(0L)
+                      saveTrackPosition(cur, pos)
+                  }'''
+
+          if next_old in vm:
+              if vm.count(next_old) != 2:
+                  raise SystemExit("Unexpected next/previous position blocks")
+              vm = vm.replace(next_old, next_new)
+
+          # ==================================================
+          # 4. SLEEP TIMER: MAKE IT A VISIBLE SETTINGS SECTION
+          # ==================================================
+
+          ui_path = BASE / "ui/NaghamScreens.kt"
+          ui = ui_path.read_text(encoding="utf-8")
+
+          old_settings = '''        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward) {
+                  Text("من ثانية واحدة إلى 86400 ثانية، ويتحدّث الرقم داخل أزرار المشغل.", color = TextMuted, fontSize = 10.sp)
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                      val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                              OutlinedTextField(
+                                  value = skipInput,
+                                  onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
+                                  modifier = Modifier.weight(1f).defaultMinSize(minHeight = 60.dp),
+                                  singleLine = true,
+                                  keyboardOptions = KeyboardOptions(
+                                      keyboardType = KeyboardType.Number,
+                                      imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                                  ),
+                                  keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                      onDone = {
+                                          viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: 20)
+                                          kb?.hide()
+                                      }
+                                  ),
+                                  textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 14.sp),
+                                  label = { Text("ثوانٍ", fontSize = 11.sp) },
+                                  colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedLabelColor = Champagne)
+                              )
+
+                      GoldButton("تفعيل", Icons.Default.Timer) { viewModel.setSleepTimer(minutesInput.toIntOrNull()?.coerceAtLeast(1) ?: 30) }
+                      OutlinedButton(onClick = viewModel::cancelSleepTimer, border = androidx.compose.foundation.BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) { Text("إلغاء", fontSize = 11.sp) }
+                  }
+                  Text("عند انتهاء المؤقت يتوقف الصوت تدريجياً، ويحفظ موضع الاستماع.", color = TextMuted, fontSize = 10.sp)
+              }
+
+              Text("نغم الأفضل HD'''
+
+          new_settings = '''        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward) {
+                  Text("من ثانية واحدة إلى 86400 ثانية، ويتحدّث الرقم داخل أزرار المشغل.", color = TextMuted, fontSize = 10.sp)
+
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                      val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+
+                      OutlinedTextField(
+                          value = skipInput,
+                          onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
+                          modifier = Modifier.weight(1f).defaultMinSize(minHeight = 60.dp),
+                          singleLine = true,
+                          keyboardOptions = KeyboardOptions(
+                              keyboardType = KeyboardType.Number,
+                              imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                          ),
+                          keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                              onDone = {
+                                  viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86400) ?: 20)
+                                  kb?.hide()
+                              }
+                          ),
+                          textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 14.sp),
+                          label = { Text("ثوانٍ", fontSize = 11.sp) },
+                          colors = OutlinedTextFieldDefaults.colors(
+                              focusedBorderColor = Champagne,
+                              unfocusedBorderColor = Color(0xFF344055),
+                              focusedLabelColor = Champagne
+                          )
+                      )
+                  }
+              }
+
+              SettingsSection(
+                  "مؤقت النوم",
+                  Icons.Default.Timer,
+                  initiallyExpanded = true
+              ) {
+                  Text(
+                      "حدد المدة بالدقائق، وسيتوقف الصوت تلقائياً عند انتهائها مع حفظ موضع الاستماع.",
+                      color = TextMuted,
+                      fontSize = 11.sp
+                  )
+
+                  OutlinedTextField(
+                      value = minutesInput,
+                      onValueChange = {
+                          minutesInput = it.filter(Char::isDigit).take(4)
+                      },
+                      modifier = Modifier.fillMaxWidth(),
+                      singleLine = true,
+                      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                      label = { Text("مدة المؤقت بالدقائق") },
+                      colors = OutlinedTextFieldDefaults.colors(
+                          focusedBorderColor = Champagne,
+                          unfocusedBorderColor = Color(0xFF344055),
+                          focusedLabelColor = Champagne
+                      )
+                  )
+
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                      GoldButton("تفعيل مؤقت النوم", Icons.Default.Timer) {
+                          viewModel.setSleepTimer(
+                              minutesInput.toIntOrNull()?.coerceIn(1, 1440) ?: 30
+                          )
+                      }
+
+                      OutlinedButton(
+                          onClick = viewModel::cancelSleepTimer,
+                          border = androidx.compose.foundation.BorderStroke(1.dp, Danger),
+                          colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)
+                      ) {
+                          Text("إلغاء المؤقت", fontSize = 11.sp)
+                      }
+                  }
+
+                  if (sleepEnd > System.currentTimeMillis()) {
+                      Text(
+                          "مؤقت النوم نشط حالياً",
+                          color = Champagne,
+                          fontSize = 12.sp,
+                          fontWeight = FontWeight.Bold
+                      )
+                  }
+              }
+
+              Text("نغم الأفضل HD'''
+
+          if old_settings not in ui:
+              raise SystemExit("Sleep settings section did not match source; no files written")
+
+          ui = ui.replace(old_settings, new_settings, 1)
+
+          # Let the sleep timer section be expanded when settings open.
+          section_old = '''private fun SettingsSection(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
+              var expanded by remember { mutableStateOf(false) }'''
+
+          section_new = '''private fun SettingsSection(
+              title: String,
+              icon: androidx.compose.ui.graphics.vector.ImageVector,
+              initiallyExpanded: Boolean = false,
+              content: @Composable ColumnScope.() -> Unit
+          ) {
+              var expanded by remember { mutableStateOf(initiallyExpanded) }'''
+
+          if section_old not in ui:
+              raise SystemExit("SettingsSection declaration did not match source")
+
+          ui = ui.replace(section_old, section_new, 1)
+
+          # ==================================================
+          # 5. WRITE ONLY AFTER ALL PATCHES PASS
+          # ==================================================
+
+          files = {
+              BASE / "data/AudioRepository.kt": repo,
+              BASE / "playback/PlaybackService.kt": service,
+              BASE / "NaghamViewModel.kt": vm,
+              ui_path: ui
+          }
+
+          for path, content in files.items():
+              path.write_text(content, encoding="utf-8")
+              print("PATCHED:", path)
+
+          print("ALL REPAIRS APPLIED")
+          PY
+
+      - name: Verify changes
+        run: |
+          git diff --check
+          git diff --stat
+
+      - name: Build APK
+        run: gradle --no-daemon --stacktrace clean :app:assembleDebug
+
+      - name: Verify APK
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload repaired APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NaghamBestHD-Repaired-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Report failure
+        if: failure()
+        run: |
+          echo "::error::The repair or APK build failed. Check the failed step logs."
