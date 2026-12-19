@@ -205,4 +205,37 @@ jobs:
         with:
           name: NaghamBestHD-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          if-no-files-found      - name: Install and Force Gradle 8.13
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+
+      - name: Verify Gradle 8.13 and Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "=================================="
+          echo "VERIFYING REQUIRED GRADLE VERSION"
+          echo "=================================="
+
+          gradle --version
+
+          ACTUAL_VERSION="$(gradle --version | grep '^Gradle ' | head -n 1 | awk '{print $2}')"
+
+          if [ "$ACTUAL_VERSION" != "8.13" ]; then
+            echo "ERROR: Wrong Gradle version: $ACTUAL_VERSION"
+            exit 1
+          fi
+
+          echo "Gradle 8.13 confirmed."
+          echo "Starting APK build..."
+
+          gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NaghamBestHD-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error: error
