@@ -3,6 +3,7 @@ package com.naghambest.hd
 
 import android.graphics.BitmapFactory
 import android.app.Activity
+import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -64,7 +65,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.naghambest.hd.data.AudioTrackEntity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -148,12 +151,15 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val lastSavedTrack by viewModel.lastSavedTrack.collectAsState()
     val message by viewModel.message.collectAsState()
     val sleepEndsAt by viewModel.sleepEndsAt.collectAsState()
+    val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable {
         mutableStateOf(SortMode.fromKey(context.getSharedPreferences("nagham_preferences", 0).getInt("sort_mode", 0)))
     }
+    val libraryTracks = remember(tracks, sortMode, search) { sortedTracks(tracks, sortMode, search) }
+    val playbackQueue = remember(tracks, sortMode) { sortedTracks(tracks, sortMode, "") }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.importUris(uris)
     }
@@ -165,6 +171,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         sortMode = mode
         if (mode == SortMode.NEWEST_METADATA || mode == SortMode.OLDEST_METADATA) viewModel.refreshMetadataDates()
     }
+    LaunchedEffect(openPlayerRequest) {
+        if (openPlayerRequest > 0) page = AppPage.PLAYER
+    }
+
     BackHandler(enabled = settingsOpen || page != AppPage.LIBRARY) {
         if (settingsOpen) settingsOpen = false else page = AppPage.LIBRARY
     }
@@ -183,7 +193,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         Box(Modifier.fillMaxSize().background(Obsidian)) {
             when (page) {
                 AppPage.LIBRARY -> LibraryScreen(
-                    tracks = sortedTracks(tracks, sortMode, search),
+                    tracks = libraryTracks,
                     allCount = tracks.size,
                     current = current,
                     lastSavedTrack = lastSavedTrack,
@@ -193,13 +203,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSort = selectSort,
                     onSettings = { settingsOpen = true },
                     onImport = { importLauncher.launch(arrayOf("audio/*")) },
-                    onTrackClick = { selected -> viewModel.playTrack(selected, sortedTracks(tracks, sortMode, "")); page = AppPage.PLAYER },
+                    onTrackClick = { selected -> viewModel.playTrack(selected, playbackQueue); page = AppPage.PLAYER },
                     onDelete = viewModel::trashTrack,
                     onDuplicates = viewModel::removeDuplicates,
                     onTrash = { page = AppPage.TRASH },
                     onConverter = { page = AppPage.CONVERTER },
                     onResume = {
-                        current?.let { viewModel.playTrack(it, sortedTracks(tracks, sortMode, "")); page = AppPage.PLAYER }
+                        current?.let { viewModel.playTrack(it, playbackQueue); page = AppPage.PLAYER }
                     },
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
@@ -207,7 +217,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
-                    tracks = sortedTracks(tracks, sortMode, ""),
+                    tracks = playbackQueue,
                     current = current,
                     libraryCount = tracks.size,
                     onLibrary = { page = AppPage.LIBRARY },
@@ -663,13 +673,21 @@ private fun PlayerScreen(
     val skip by viewModel.skipSeconds.collectAsState()
     val context = LocalContext.current
     val localView = LocalView.current
-    val bitmap = remember(artworkPath) {
-        artworkPath?.let { runCatching { BitmapFactory.decodeFile(it)?.asImageBitmap() }.getOrNull() }
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, artworkPath) {
+        value = artworkPath?.let { path ->
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            }
+        }
     }
     var showTimeDrawer by rememberSaveable { mutableStateOf(false) }
     var showCoverDialog by rememberSaveable { mutableStateOf(false) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    var sliderPosition by remember(position) { mutableFloatStateOf(position.toFloat()) }
+    var sliderDragging by remember { mutableStateOf(false) }
+    var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
+    LaunchedEffect(position, sliderDragging) {
+        if (!sliderDragging) sliderPosition = position.toFloat()
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
@@ -711,8 +729,9 @@ private fun PlayerScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (bitmap != null) {
-                    androidx.compose.foundation.Image(bitmap, "غلاف المقطع", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                val artworkBitmap = bitmap
+                if (artworkBitmap != null) {
+                    androidx.compose.foundation.Image(artworkBitmap, "غلاف المقطع", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(104.dp).clip(RoundedCornerShape(24.dp)).background(Gem).border(1.5.dp, Champagne, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
@@ -754,8 +773,11 @@ private fun PlayerScreen(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Slider(
                 value = sliderPosition.coerceIn(0f, (duration.takeIf { it > 0 } ?: current?.durationMs ?: 1L).toFloat().coerceAtLeast(1f)),
-                onValueChange = { sliderPosition = it },
-                onValueChangeFinished = { viewModel.seekTo(sliderPosition.toLong()) },
+                onValueChange = { sliderDragging = true; sliderPosition = it },
+                onValueChangeFinished = {
+                    viewModel.seekTo(sliderPosition.toLong())
+                    sliderDragging = false
+                },
                 valueRange = 0f..(duration.takeIf { it > 0 } ?: current?.durationMs ?: 1L).toFloat().coerceAtLeast(1f),
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp).drawBehind {
                     val y = size.height / 2f
@@ -975,6 +997,8 @@ private fun SettingsSheet(
     val speed by viewModel.speed.collectAsState()
     val skip by viewModel.skipSeconds.collectAsState()
     val sleepEnd by viewModel.sleepEndsAt.collectAsState()
+    val removingDuplicates by viewModel.isRemovingDuplicates.collectAsState()
+    val context = LocalContext.current
     var skipInput by remember(skip) { mutableStateOf(skip.toString()) }
     var minutesInput by remember { mutableStateOf("30") }
     var deleteArmed by remember { mutableStateOf(false) }
@@ -1014,7 +1038,7 @@ private fun SettingsSheet(
             }
         }
 
-        SettingsSection("إدارة المكتبة", Icons.Default.LibraryMusic) {
+        SettingsSection("إدارة المكتبة", Icons.Default.LibraryMusic, initiallyExpanded = true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("عدد الملفات في المكتبة", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text(libraryCount.toString(), color = Champagne, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1031,6 +1055,23 @@ private fun SettingsSheet(
                 ) { Text(if (deleteArmed) "اضغط ثانية للتأكيد" else "حذف جميع الملفات", fontSize = 11.sp) }
             }
             if (deleteArmed) Text("سيتم نقل الملفات كلها إلى سلة المهملات خلال 4 ثوانٍ؛ لن تُحذف من الهاتف.", color = Danger, fontSize = 10.sp)
+            OutlinedButton(
+                onClick = viewModel::removeDuplicates,
+                enabled = !removingDuplicates && libraryCount > 1,
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne, disabledContentColor = TextMuted)
+            ) {
+                if (removingDuplicates) {
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text("جارٍ فحص تطابق الملفات…", fontSize = 11.sp)
+                } else {
+                    Icon(Icons.Default.FindReplace, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("فحص وإزالة الملفات المكررة", fontSize = 11.sp)
+                }
+            }
         }
 
         SettingsSection("الترتيب حسب", Icons.Default.Sort) {
@@ -1083,34 +1124,92 @@ private fun SettingsSheet(
             }
         }
 
-        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward) {
-            Text("من ثانية واحدة إلى 86400 ثانية، ويتحدّث الرقم داخل أزرار المشغل.", color = TextMuted, fontSize = 10.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-                        OutlinedTextField(
-                            value = skipInput,
-                            onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 60.dp),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = androidx.compose.ui.text.input.ImeAction.Done
-                            ),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                onDone = {
-                                    viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: 20)
-                                    kb?.hide()
-                                }
-                            ),
-                            textStyle = LocalTextStyle.current.copy(color = TextMain, fontSize = 14.sp),
-                            label = { Text("ثوانٍ", fontSize = 11.sp) },
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055), focusedLabelColor = Champagne)
-                        )
-
-                GoldButton("تفعيل", Icons.Default.Timer) { viewModel.setSleepTimer(minutesInput.toIntOrNull()?.coerceAtLeast(1) ?: 30) }
-                OutlinedButton(onClick = viewModel::cancelSleepTimer, border = androidx.compose.foundation.BorderStroke(1.dp, Danger), colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)) { Text("إلغاء", fontSize = 11.sp) }
+        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward, initiallyExpanded = true) {
+            Text("حدد مقدار التقديم أو الرجوع عند استخدام الزرين أو أزرار السماعة.", color = TextMuted, fontSize = 10.sp)
+            val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+            OutlinedTextField(
+                value = skipInput,
+                onValueChange = { skipInput = it.filter(Char::isDigit).take(5) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onDone = {
+                        viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: skip)
+                        keyboard?.hide()
+                    }
+                ),
+                label = { Text("عدد الثواني") },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055),
+                    focusedLabelColor = Champagne
+                )
+            )
+            GoldButton("حفظ مدة التقديم والرجوع", Icons.Default.Check) {
+                viewModel.setSkipSeconds(skipInput.toIntOrNull()?.coerceIn(1, 86_400) ?: skip)
+                keyboard?.hide()
             }
-            Text("عند انتهاء المؤقت يتوقف الصوت تدريجياً، ويحفظ موضع الاستماع.", color = TextMuted, fontSize = 10.sp)
+            Text("سيتم تطبيق القيمة نفسها على أزرار المشغل وأزرار السماعة.", color = TextMuted, fontSize = 10.sp)
+        }
+
+        SettingsSection("مؤقت النوم", Icons.Default.Bedtime, initiallyExpanded = true) {
+            Text("أوقف التشغيل تلقائياً بعد المدة المحددة مع حفظ موضع المقطع الحالي.", color = TextMuted, fontSize = 10.sp)
+            OutlinedTextField(
+                value = minutesInput,
+                onValueChange = { minutesInput = it.filter(Char::isDigit).take(4) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = { Text("مدة المؤقت بالدقائق") },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Champagne, unfocusedBorderColor = Color(0xFF344055),
+                    focusedLabelColor = Champagne
+                )
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GoldButton("تشغيل مؤقت النوم", Icons.Default.Timer) {
+                    viewModel.setSleepTimer(minutesInput.toIntOrNull()?.coerceIn(1, 1_440) ?: 30)
+                }
+                OutlinedButton(
+                    onClick = viewModel::cancelSleepTimer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Danger),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)
+                ) { Text("إلغاء المؤقت", fontSize = 11.sp) }
+            }
+            if (sleepEnd > System.currentTimeMillis()) {
+                Text(
+                    "المؤقت نشط · المتبقي ${formatTime((sleepEnd - System.currentTimeMillis()).coerceAtLeast(0L))}",
+                    color = Champagne, fontSize = 11.sp
+                )
+            } else {
+                Text("مؤقت النوم غير نشط", color = TextMuted, fontSize = 10.sp)
+            }
+        }
+
+        SettingsSection("فتح الملفات الصوتية افتراضياً", Icons.Default.FolderOpen) {
+            Text(
+                "يمكن فتح ملفات الصوت من مدير الملفات. لتعيين نغم الأفضل، اختره ثم اختر «دائماً» عندما يعرض Android نافذة اختيار التطبيق.",
+                color = TextMuted, fontSize = 10.sp
+            )
+            OutlinedButton(
+                onClick = {
+                    val settingsIntent = Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                    runCatching { context.startActivity(settingsIntent) }.onFailure {
+                        val fallback = Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        runCatching { context.startActivity(fallback) }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)
+            ) {
+                Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("فتح إعدادات التطبيقات الافتراضية", fontSize = 11.sp)
+            }
         }
 
         Text("نغم الأفضل HD · إصدار 1.0.0", color = TextMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -1134,8 +1233,13 @@ private fun PitchChoice(label: String, value: Int, current: Int, onClick: (Int) 
 }
 
 @Composable
-private fun SettingsSection(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+private fun SettingsSection(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    initiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardDark)
             .border(0.8.dp, Color(0xFF283247), RoundedCornerShape(16.dp)).padding(12.dp),

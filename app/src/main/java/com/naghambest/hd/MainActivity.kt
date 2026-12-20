@@ -1,6 +1,7 @@
 package com.naghambest.hd
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = android.graphics.Color.rgb(3, 4, 7)
         window.navigationBarColor = android.graphics.Color.rgb(3, 4, 7)
         viewModel = ViewModelProvider(this)[NaghamViewModel::class.java]
+        handleAudioIntent(intent)
 
         setContent {
             NaghamTheme {
@@ -51,6 +53,16 @@ class MainActivity : ComponentActivity() {
                 NaghamApp(viewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAudioIntent(intent)
+    }
+
+    private fun handleAudioIntent(source: Intent?) {
+        if (source?.action == Intent.ACTION_VIEW) source.data?.let(viewModel::openAudio)
     }
 
     override fun onResume() {

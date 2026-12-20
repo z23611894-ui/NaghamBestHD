@@ -64,7 +64,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     val speed: StateFlow<Float> = _speed.asStateFlow()
     private val _skipSeconds = MutableStateFlow(prefs.getInt(PlaybackService.KEY_SKIP_SECONDS, 20).coerceIn(1, 86_400))
     val skipSeconds: StateFlow<Int> = _skipSeconds.asStateFlow()
-    private val _sleepEndsAt = MutableStateFlow(lastTrackPrefs.getLong(PlaybackService.KEY_SLEEP_END, 0L))
+    private val _sleepEndsAt = MutableStateFlow(prefs.getLong(PlaybackService.KEY_SLEEP_END, 0L))
     val sleepEndsAt: StateFlow<Long> = _sleepEndsAt.asStateFlow()
     private val _artworkPath = MutableStateFlow<String?>(lastTrackPrefs.getString("artwork_path", null))
     val artworkPath: StateFlow<String?> = _artworkPath.asStateFlow()
@@ -74,11 +74,17 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     val repeatOne: StateFlow<Boolean> = _repeatOne.asStateFlow()
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+    private val _isRemovingDuplicates = MutableStateFlow(false)
+    val isRemovingDuplicates: StateFlow<Boolean> = _isRemovingDuplicates.asStateFlow()
+    private val _openPlayerRequest = MutableStateFlow(0)
+    val openPlayerRequest: StateFlow<Int> = _openPlayerRequest.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var pendingQueue: Pair<List<AudioTrackEntity>, String>? = null
     private var pollJob: Job? = null
     private var savedVolume = 1f
+    private var playbackBuildJob: Job? = null
+    private var playRequestVersion = 0L
 
     init {
         viewModelScope.launch {
@@ -115,7 +121,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val endAt = _sleepEndsAt.value
                 if (endAt > 0L && endAt <= System.currentTimeMillis()) _sleepEndsAt.value = 0L
-                delay(500L)
+                delay(if (_controller.value?.isPlaying == true) 1_000L else 2_500L)
             }
         }
     }
@@ -153,6 +159,18 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openAudio(uri: Uri) = viewModelScope.launch {
+        runCatching {
+            val track = tracks.value.firstOrNull { it.uri == uri.toString() }
+                ?: repository.importUri(uri)
+            val queue = (tracks.value + track).distinctBy { it.uri }
+            playTrack(track, queue)
+            _openPlayerRequest.value = _openPlayerRequest.value + 1
+        }.onFailure { error ->
+            _message.value = "تعذر فتح الملف الصوتي: ${error.localizedMessage ?: "تحقق من إذن الملف"}"
+        }
+    }
+
     fun refreshMetadataDates() = viewModelScope.launch(Dispatchers.IO) {
         runCatching { repository.fillMissingMetadataDates() }
             .onSuccess { count ->
@@ -172,119 +190,156 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         _message.value = if (imported > 0) "تم استيراد $imported ملف صوتي" else "لم يتم استيراد ملفات"
     }
 
+    private fun savedPositionFor(track: AudioTrackEntity): Long {
+        val key = "pos_${track.uri}"
+        val stored = if (lastTrackPrefs.contains(key)) lastTrackPrefs.getLong(key, 0L)
+                     else track.lastPositionMs
+        val upper = if (track.durationMs > 0L) (track.durationMs - 500L).coerceAtLeast(0L)
+                    else Long.MAX_VALUE
+        return stored.coerceIn(0L, upper)
+    }
+
+    // Shared persistence entry point for seek bar, skip, pause and track transitions.
+    private fun saveTrackPosition(uri: String, positionMs: Long) {
+        val safe = positionMs.coerceAtLeast(0L)
+        lastTrackPrefs.edit()
+            .putLong("pos_$uri", safe)
+            .putString(LAST_TRACK_KEY, uri)
+            .putString("last_track_uri", uri)
+            .putLong(LAST_POS_KEY, safe)
+            .apply()
+
+        if (_currentTrack.value?.uri == uri) {
+            _position.value = safe
+            _currentTrack.value = _currentTrack.value?.copy(lastPositionMs = safe)
+        }
+        if (_lastSavedTrack.value?.uri == uri) {
+            _lastSavedTrack.value = _lastSavedTrack.value?.copy(lastPositionMs = safe)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.updatePosition(uri, safe) }
+        }
+    }
+
     fun playTrack(track: AudioTrackEntity, queue: List<AudioTrackEntity> = tracks.value) {
-        lastTrackPrefs.edit().putString(LAST_TRACK_KEY, track.uri).putLong(LAST_POS_KEY, track.lastPositionMs).apply()
-        _lastSavedTrack.value = track
         val controller = _controller.value
+        val playable = (queue.filterNot { it.isTrashed } + track).distinctBy { it.uri }
+        if (playable.isEmpty()) return
+
         if (controller == null) {
-            pendingQueue = queue to track.uri
+            pendingQueue = playable to track.uri
+            val start = savedPositionFor(track)
+            lastTrackPrefs.edit()
+                .putString(LAST_TRACK_KEY, track.uri)
+                .putString("last_track_uri", track.uri)
+                .putLong(LAST_POS_KEY, start)
+                .apply()
+            _lastSavedTrack.value = track.copy(lastPositionMs = start)
             return
         }
-        val playable = queue.filterNot { it.isTrashed }
-        val index = playable.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
-        val items = playable.map { item ->
-            val metadataBuilder = MediaMetadata.Builder().setTitle(item.title).setArtist("نغم الأفضل")
-            val artwork = _artworkPath.value?.let { path ->
-                runCatching { androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", java.io.File(path)) }.getOrNull()
-            }
-            if (artwork != null) metadataBuilder.setArtworkUri(artwork)
-            val metadata = metadataBuilder.build()
-            MediaItem.Builder().setMediaId(item.uri).setUri(Uri.parse(item.uri)).setMediaMetadata(metadata).build()
+
+        _currentTrack.value?.let { previous ->
+            if (previous.uri != track.uri) saveTrackPosition(previous.uri, controller.currentPosition)
         }
-        if (items.isEmpty()) return
-        _currentTrack.value?.let { prev ->
-            if (prev.uri != track.uri) {
-                val prevPos = controller.currentPosition.coerceAtLeast(0L)
-                lastTrackPrefs.edit()
-                    .putLong("pos_${prev.uri}", prevPos)
-                    .putString(LAST_TRACK_KEY, prev.uri)
-                    .putLong(LAST_POS_KEY, prevPos)
-                    .apply()
-                viewModelScope.launch { repository.updatePosition(prev.uri, prevPos) }
+
+        val startPosition = savedPositionFor(track)
+        val targetIndex = playable.indexOfFirst { it.uri == track.uri }
+        if (targetIndex < 0) return
+        val request = ++playRequestVersion
+        playbackBuildJob?.cancel()
+        playbackBuildJob = viewModelScope.launch {
+            val mediaItems = withContext(Dispatchers.Default) {
+                val artworkUri = _artworkPath.value?.let { path ->
+                    runCatching {
+                        androidx.core.content.FileProvider.getUriForFile(
+                            app, "${app.packageName}.fileprovider", java.io.File(path)
+                        )
+                    }.getOrNull()
+                }
+                playable.map { item ->
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(item.title)
+                        .setArtist("نغم الأفضل")
+                        .apply { if (artworkUri != null) setArtworkUri(artworkUri) }
+                        .build()
+                    MediaItem.Builder()
+                        .setMediaId(item.uri)
+                        .setUri(Uri.parse(item.uri))
+                        .setMediaMetadata(metadata)
+                        .build()
+                }
             }
+            if (request != playRequestVersion || _controller.value !== controller) return@launch
+            _currentTrack.value = track
+            _position.value = startPosition
+            _duration.value = track.durationMs
+            _lastSavedTrack.value = track.copy(lastPositionMs = startPosition)
+            lastTrackPrefs.edit()
+                .putString(LAST_TRACK_KEY, track.uri)
+                .putString("last_track_uri", track.uri)
+                .putLong(LAST_POS_KEY, startPosition)
+                .apply()
+            controller.setMediaItems(mediaItems, targetIndex, startPosition)
+            controller.prepare()
+            controller.play()
         }
-        val savedPos = maxOf(
-            track.lastPositionMs.coerceAtLeast(0L),
-            lastTrackPrefs.getLong("pos_${track.uri}", 0L)
-        )
-        _currentTrack.value = track
-        lastTrackPrefs.edit()
-            .putString(LAST_TRACK_KEY, track.uri)
-            .putLong(LAST_POS_KEY, savedPos)
-            .apply()
-        controller.setMediaItems(items, index, savedPos)
-        controller.prepare()
-        controller.play()
     }
 
     fun togglePlayPause() {
         val player = _controller.value ?: return
         if (player.isPlaying) {
-            val pos = player.currentPosition.coerceAtLeast(0L)
-            _currentTrack.value?.let { cur ->
-                lastTrackPrefs.edit()
-                    .putLong("pos_${cur.uri}", pos)
-                    .putString(LAST_TRACK_KEY, cur.uri)
-                    .putLong(LAST_POS_KEY, pos)
-                    .apply()
-                viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
-            }
+            _currentTrack.value?.let { saveTrackPosition(it.uri, player.currentPosition) }
             player.pause()
         } else {
             if (player.mediaItemCount == 0) {
-                val track = tracks.value.firstOrNull() ?: return
-                playTrack(track, tracks.value)
+                val first = tracks.value.firstOrNull() ?: return
+                playTrack(first, tracks.value)
             } else player.play()
         }
     }
 
     fun seekTo(positionMs: Long) {
-        val target = positionMs.coerceAtLeast(0L)
-        _controller.value?.seekTo(target)
-        currentTrack.value?.let { cur ->
-            viewModelScope.launch { repository.updatePosition(cur.uri, target) }
-        }
+        val player = _controller.value ?: return
+        val max = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = positionMs.coerceIn(0L, max)
+        player.seekTo(target)
+        _currentTrack.value?.let { saveTrackPosition(it.uri, target) }
     }
 
     fun seekBy(seconds: Int) {
         val player = _controller.value ?: return
-        val target = (player.currentPosition + seconds * 1_000L).coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val max = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = (player.currentPosition + seconds.toLong() * 1_000L).coerceIn(0L, max)
         player.seekTo(target)
-        currentTrack.value?.let { cur ->
-            viewModelScope.launch { repository.updatePosition(cur.uri, target) }
-        }
+        _currentTrack.value?.let { saveTrackPosition(it.uri, target) }
     }
 
     fun next(queue: List<AudioTrackEntity> = tracks.value) {
         val player = _controller.value ?: return
-        val cur = currentTrack.value
-        if (cur != null) {
-            val pos = player.currentPosition.coerceAtLeast(0L)
-            viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
+        val active = queue.filterNot { it.isTrashed }
+        val current = _currentTrack.value
+        if (current != null) saveTrackPosition(current.uri, player.currentPosition)
+        if (active.isEmpty()) {
+            if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+            return
         }
-        if (queue.isNotEmpty()) {
-            val currentIndex = queue.indexOfFirst { it.uri == cur?.uri }
-            val nextTrack = queue[(currentIndex + 1).mod(queue.size)]
-            playTrack(nextTrack, queue)
-        } else if (player.hasNextMediaItem()) {
-            player.seekToNextMediaItem()
-        }
+        val index = active.indexOfFirst { it.uri == current?.uri }
+        val nextIndex = if (index < 0) 0 else (index + 1) % active.size
+        playTrack(active[nextIndex], active)
     }
 
     fun previous(queue: List<AudioTrackEntity> = tracks.value) {
         val player = _controller.value ?: return
-        val cur = currentTrack.value
-        if (cur != null) {
-            val pos = player.currentPosition.coerceAtLeast(0L)
-            viewModelScope.launch { repository.updatePosition(cur.uri, pos) }
+        val active = queue.filterNot { it.isTrashed }
+        val current = _currentTrack.value
+        if (current != null) saveTrackPosition(current.uri, player.currentPosition)
+        if (active.isEmpty()) {
+            if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+            return
         }
-        if (queue.isNotEmpty()) {
-            val currentIndex = queue.indexOfFirst { it.uri == cur?.uri }
-            val prevTrack = queue[(currentIndex - 1).mod(queue.size)]
-            playTrack(prevTrack, queue)
-        } else if (player.hasPreviousMediaItem()) {
-            player.seekToPreviousMediaItem()
-        }
+        val index = active.indexOfFirst { it.uri == current?.uri }
+        val previousIndex = if (index < 0) active.lastIndex else (index - 1 + active.size) % active.size
+        playTrack(active[previousIndex], active)
     }
 
     fun toggleRepeat() {
@@ -313,27 +368,43 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     fun setSkipSeconds(seconds: Int) {
         val value = seconds.coerceIn(1, 86_400)
         _skipSeconds.value = value
-        lastTrackPrefs.edit().putInt(PlaybackService.KEY_SKIP_SECONDS, value).apply()
+        prefs.edit().putInt(PlaybackService.KEY_SKIP_SECONDS, value).apply()
         runCatching {
-            app.startService(Intent(app, PlaybackService::class.java)
-                .setAction(PlaybackService.ACTION_SET_SKIP)
-                .putExtra(PlaybackService.EXTRA_SECONDS, value))
-        }
+            app.startService(
+                Intent(app, PlaybackService::class.java)
+                    .setAction(PlaybackService.ACTION_SET_SKIP)
+                    .putExtra(PlaybackService.EXTRA_SECONDS, value)
+            )
+        }.onFailure { _message.value = "تعذر تطبيق مدة التقديم والرجوع" }
     }
 
     fun setSleepTimer(minutes: Int) {
         if (minutes <= 0) return cancelSleepTimer()
-        _sleepEndsAt.value = System.currentTimeMillis() + minutes * 60_000L
+        val safeMinutes = minutes.coerceAtMost(1_440)
+        val endAt = System.currentTimeMillis() + safeMinutes * 60_000L
+        _sleepEndsAt.value = endAt
+        prefs.edit().putLong(PlaybackService.KEY_SLEEP_END, endAt).apply()
         runCatching {
-            app.startService(Intent(app, PlaybackService::class.java)
-                .setAction(PlaybackService.ACTION_SET_SLEEP)
-                .putExtra(PlaybackService.EXTRA_MINUTES, minutes))
-        }.onFailure { _message.value = "تعذر تفعيل مؤقت النوم" }
+            app.startService(
+                Intent(app, PlaybackService::class.java)
+                    .setAction(PlaybackService.ACTION_SET_SLEEP)
+                    .putExtra(PlaybackService.EXTRA_MINUTES, safeMinutes)
+            )
+        }.onFailure {
+            _sleepEndsAt.value = 0L
+            prefs.edit().remove(PlaybackService.KEY_SLEEP_END).apply()
+            _message.value = "تعذر تفعيل مؤقت النوم"
+        }
     }
 
     fun cancelSleepTimer() {
         _sleepEndsAt.value = 0L
-        runCatching { app.startService(Intent(app, PlaybackService::class.java).setAction(PlaybackService.ACTION_CANCEL_SLEEP)) }
+        prefs.edit().remove(PlaybackService.KEY_SLEEP_END).apply()
+        runCatching {
+            app.startService(
+                Intent(app, PlaybackService::class.java).setAction(PlaybackService.ACTION_CANCEL_SLEEP)
+            )
+        }
     }
 
     fun toggleMute() {
@@ -373,8 +444,20 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun removeDuplicates() = viewModelScope.launch {
-        val count = repository.removeDuplicates()
-        _message.value = "تم نقل $count ملف مكرر إلى السلة"
+        if (_isRemovingDuplicates.value) return@launch
+        _isRemovingDuplicates.value = true
+        try {
+            val count = withContext(Dispatchers.IO) { repository.removeDuplicates() }
+            _message.value = if (count > 0) {
+                "تم نقل $count ملف مكرر مطابق تماماً إلى السلة"
+            } else "لم يتم العثور على ملفات مكررة متطابقة"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _message.value = "تعذر فحص المكررات: ${error.localizedMessage ?: "خطأ غير معروف"}"
+        } finally {
+            _isRemovingDuplicates.value = false
+        }
     }
 
     fun trashAll() = viewModelScope.launch {
@@ -434,16 +517,10 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     fun clearMessage() { _message.value = null }
 
     override fun onCleared() {
-        _controller.value?.let { player ->
-            _currentTrack.value?.let { cur ->
-                val pos = player.currentPosition.coerceAtLeast(0L)
-                lastTrackPrefs.edit()
-                    .putLong("pos_${cur.uri}", pos)
-                    .putString(LAST_TRACK_KEY, cur.uri)
-                    .putLong(LAST_POS_KEY, pos)
-                    .apply()
-            }
-        }
+        val player = _controller.value
+        val current = _currentTrack.value
+        if (player != null && current != null) saveTrackPosition(current.uri, player.currentPosition)
+        playbackBuildJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         pollJob?.cancel()
         super.onCleared()

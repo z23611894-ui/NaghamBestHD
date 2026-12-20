@@ -17,9 +17,11 @@ import androidx.media3.session.MediaSessionService
 import com.naghambest.hd.data.NaghamDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -90,11 +92,17 @@ class PlaybackService : MediaSessionService() {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
-                val position = if (reason == Player.DISCONTINUITY_REASON_SEEK) newPosition else oldPosition
-                val uri = position.mediaItem?.mediaId ?: return
-                serviceScope.launch {
-                    runCatching { NaghamDatabase.get(this@PlaybackService).audioDao().updatePosition(uri, position.positionMs.coerceAtLeast(0L)) }
+                val oldId = oldPosition.mediaItem?.mediaId
+                val newId = newPosition.mediaItem?.mediaId
+                if (oldId != null && oldId != newId) {
+                    persistPosition(oldId, oldPosition.positionMs)
+                } else if (newId != null && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    persistPosition(newId, newPosition.positionMs)
                 }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.mediaId?.let { restorePosition(it) }
             }
         })
         val activityIntent = Intent(this, com.naghambest.hd.MainActivity::class.java)
@@ -169,11 +177,48 @@ class PlaybackService : MediaSessionService() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_SLEEP_END).apply()
     }
 
-    private fun saveCurrentPosition() {
-        val uri = player.currentMediaItem?.mediaId ?: return
-        val position = player.currentPosition.coerceAtLeast(0L)
+    private fun persistPosition(mediaId: String, positionMs: Long): Job {
+        val safe = positionMs.coerceAtLeast(0L)
+        getSharedPreferences(POSITION_PREFS, MODE_PRIVATE).edit()
+            .putLong("pos_$mediaId", safe)
+            .putString("last_played_uri", mediaId)
+            .putString("last_track_uri", mediaId)
+            .putLong("last_played_pos_ms", safe)
+            .apply()
+        return serviceScope.launch {
+            runCatching {
+                NaghamDatabase.get(this@PlaybackService)
+                    .audioDao()
+                    .updatePosition(mediaId, safe)
+            }
+        }
+    }
+
+    private fun saveCurrentPosition(): Job? {
+        val id = player.currentMediaItem?.mediaId ?: return null
+        return persistPosition(id, player.currentPosition)
+    }
+
+    private fun restorePosition(mediaId: String) {
         serviceScope.launch {
-            runCatching { NaghamDatabase.get(this@PlaybackService).audioDao().updatePosition(uri, position) }
+            val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
+            val saved = if (prefs.contains("pos_$mediaId")) prefs.getLong("pos_$mediaId", 0L) else {
+                runCatching {
+                    NaghamDatabase.get(this@PlaybackService).audioDao().byUri(mediaId)?.lastPositionMs ?: 0L
+                }.getOrDefault(0L)
+            }.coerceAtLeast(0L)
+
+            withContext(Dispatchers.Main.immediate) {
+                if (player.currentMediaItem?.mediaId == mediaId) {
+                    if (player.currentPosition < 1_200L && saved > 1_200L) {
+                        val duration = player.duration
+                        val target = if (duration > 0L) saved.coerceAtMost((duration - 500L).coerceAtLeast(0L)) else saved
+                        player.seekTo(target)
+                    }
+                    // Update last-played metadata after an external/headset track transition too.
+                    persistPosition(mediaId, player.currentPosition)
+                }
+            }
         }
     }
 
@@ -184,12 +229,12 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        saveCurrentPosition()
+        val finalSave = saveCurrentPosition()
         mediaSession?.run {
             player.release()
             release()
         } ?: player.release()
-        serviceScope.cancel()
+        finalSave?.invokeOnCompletion { serviceScope.cancel() } ?: serviceScope.cancel()
         mediaSession = null
         super.onDestroy()
     }
@@ -201,6 +246,7 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_MINUTES = "minutes"
         const val EXTRA_SECONDS = "seconds"
         const val PREFS = "nagham_preferences"
+        const val POSITION_PREFS = "nagham_prefs"
         const val KEY_SKIP_SECONDS = "skip_seconds"
         const val KEY_SLEEP_END = "sleep_end"
     }

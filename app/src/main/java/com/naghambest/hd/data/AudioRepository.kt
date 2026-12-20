@@ -13,9 +13,12 @@ import android.media.MediaMetadataRetriever
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -146,7 +149,7 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
         }
     }
 
-    suspend fun updatePosition(uri: String, positionMs: Long) {
+    suspend fun updatePosition(uri: String, positionMs: Long) = withContext(Dispatchers.IO) {
         dao.updatePosition(uri, positionMs.coerceAtLeast(0L))
     }
 
@@ -244,41 +247,63 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
     }
 
     suspend fun removeDuplicates(): Int = withContext(Dispatchers.IO) {
-        val activeTracks = dao.allOnce()
-            .filterNot { it.isTrashed }
+        val contextJob = currentCoroutineContext()
+        val groups = dao.allOnce()
+            .asSequence()
+            .filter { !it.isTrashed && it.sizeBytes > 0L }
             .sortedBy { it.dateAddedSec }
-        val seenTitleSize = mutableSetOf<Pair<String, Long>>()
-        val seenTitleDur = mutableSetOf<Pair<String, Long>>()
-        val seenSizeDur = mutableSetOf<Pair<Long, Long>>()
-        val duplicates = mutableListOf<String>()
+            .groupBy { it.sizeBytes }
+            .values
+            .filter { it.size > 1 }
 
-        for (track in activeTracks) {
-            val normTitle = normalizeTitle(track.title)
-            val durSec = track.durationMs / 1000L
-            val size = track.sizeBytes
-
-            val keyTitleSize = if (normTitle.isNotBlank() && size > 0L) normTitle to size else null
-            val keyTitleDur = if (normTitle.isNotBlank() && durSec > 0L) normTitle to durSec else null
-            val keySizeDur = if (size > 0L && durSec > 0L) size to durSec else null
-
-            val isDup = (keyTitleSize != null && keyTitleSize in seenTitleSize) ||
-                (keyTitleDur != null && keyTitleDur in seenTitleDur) ||
-                (keySizeDur != null && keySizeDur in seenSizeDur)
-
-            if (isDup) {
-                duplicates.add(track.uri)
-            } else {
-                keyTitleSize?.let { seenTitleSize.add(it) }
-                keyTitleDur?.let { seenTitleDur.add(it) }
-                keySizeDur?.let { seenSizeDur.add(it) }
+        val duplicates = LinkedHashSet<String>()
+        var processed = 0
+        for (group in groups) {
+            val firstByHash = HashSet<String>()
+            for (track in group) {
+                contextJob.ensureActive()
+                val hash = contentSha256(track.uri, contextJob)
+                if (hash != null && !firstByHash.add(hash)) duplicates.add(track.uri)
+                processed++
+                if (processed % 2 == 0) kotlinx.coroutines.yield()
             }
         }
 
-        val now = System.currentTimeMillis()
-        duplicates.forEach { uri -> dao.moveToTrash(uri, "ملف مكرر", now) }
+        val deletedAt = System.currentTimeMillis()
+        for (uri in duplicates) {
+            contextJob.ensureActive()
+            dao.moveToTrash(uri, "ملف مكرر - تطابق كامل ببصمة SHA-256", deletedAt)
+        }
         duplicates.size
     }
 
+    private suspend fun contentSha256(
+        uriString: String,
+        contextJob: kotlin.coroutines.CoroutineContext
+    ): String? {
+        return try {
+            val stream = context.contentResolver.openInputStream(Uri.parse(uriString)) ?: return null
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            stream.use { input ->
+                val buffer = ByteArray(128 * 1024)
+                while (true) {
+                    contextJob.ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
     suspend fun saveArtwork(source: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
