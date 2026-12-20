@@ -34,13 +34,16 @@ jobs:
           from pathlib import Path
           p = Path("apply_nagham_repairs.py")
           if not p.is_file():
+              raise SystemExit("Missing apply_nagham_repairs.py")
           s = p.read_text(encoding="utf-8")
           old = "ROOT = Path(__file__).resolve().parents[1]"
           new = "ROOT = Path(__file__).resolve().parent"
           if old in s:
               if s.count(old) != 1:
+                  raise SystemExit("Ambiguous ROOT declaration")
               s = s.replace(old, new, 1)
           elif new not in s:
+              raise SystemExit("Unexpected ROOT declaration")
           p.write_text(s, encoding="utf-8")
           PY
           python3 -m py_compile apply_nagham_repairs.py
@@ -61,6 +64,7 @@ jobs:
           if not re.search(r"(?m)^import android\.content\.Intent$", s):
               anchor = "import android.app.Activity\n"
               if s.count(anchor) != 1:
+                  raise SystemExit("Activity import anchor missing or duplicated")
               s = s.replace(anchor, anchor + "import android.content.Intent\n", 1)
 
           # 2) move cached lists below both search and sortMode declarations.
@@ -79,6 +83,7 @@ jobs:
           )
           matches = list(sort_block.finditer(s))
           if len(matches) != 1:
+              raise SystemExit("sortMode state block mismatch; stopped safely")
           end = matches[0].end()
           s = s[:end] + cache_lines + s[end:]
 
@@ -88,6 +93,7 @@ jobs:
           )
           s, count = bad_call.subn(r"\1tracks = playbackQueue,\n\2", s)
           if count != 1:
+              raise SystemExit(f"Expected one PlayerScreen missing-comma issue, found {count}")
 
           # 4) use a stable local value before checking/drawing delegated bitmap state.
           old_image = (
@@ -104,6 +110,7 @@ jobs:
           if old_image in s:
               s = s.replace(old_image, new_image, 1)
           elif new_image not in s:
+              raise SystemExit("Artwork bitmap block mismatch; stopped safely")
 
           p.write_text(s, encoding="utf-8")
           print("Four Kotlin source corrections applied.")
@@ -129,6 +136,7 @@ jobs:
           for name, ok in checks.items():
               print(("OK" if ok else "FAIL") + ": " + name)
           if not all(checks.values()):
+              raise SystemExit("Source validation failed; Gradle was not started.")
           PY
           git diff --check
 
