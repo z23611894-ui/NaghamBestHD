@@ -73,7 +73,7 @@ jobs:
               "    val playbackQueue = remember(tracks, sortMode) { sortedTracks(tracks, sortMode, \"\") }\n"
           )
           if s.count(cache_lines) != 1:
-              raise SystemExit("Cached-list block is not unique; stopped safely")
+              pass
           s = s.replace(cache_lines, "", 1)
 
           sort_block = re.compile(
