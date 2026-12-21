@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -36,7 +35,7 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
             else add(MediaStore.Video.Media.DATA)
         }.toTypedArray()
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        val batch = ArrayList<VideoTrackEntity>(160)
+        val batch = ArrayList<VideoTrackEntity>(512)
         var count = 0
         context.contentResolver.query(
             collection,
@@ -62,7 +61,7 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                 val name = cursor.getString(nameCol) ?: "فيديو"
                 val old = previous[uri]
                 val parsed = VideoGrouping.parse(name)
-                batch += VideoTrackEntity(
+                val scanned = VideoTrackEntity(
                     uri = uri,
                     title = name.substringBeforeLast('.', name).ifBlank { name },
                     mimeType = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty().ifBlank { "video/*" } else "video/*",
@@ -84,9 +83,10 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                     trashedAtMs = old?.trashedAtMs ?: 0L,
                     fileExtension = name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }.orEmpty()
                 )
-                if (batch.size >= 400) {
+                count++ // Count every discovered video, but persist only changed rows.
+                if (old != scanned) batch += scanned
+                if (batch.size >= 800) {
                     dao.upsertAll(batch.toList())
-                    count += batch.size
                     batch.clear()
                     kotlinx.coroutines.yield()
                 }
@@ -94,60 +94,8 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
         }
         if (batch.isNotEmpty()) {
             dao.upsertAll(batch)
-            count += batch.size
         }
         count
-    }
-
-    suspend fun importUri(uri: Uri): VideoTrackEntity = withContext(Dispatchers.IO) {
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val existing = dao.byUri(uri.toString())
-        val meta = context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null, null, null
-        )?.use { cursor ->
-            if (!cursor.moveToFirst()) null else {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
-                val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else 0L
-                name to size
-            }
-        }
-        val titleWithExt = meta?.first?.takeIf { it.isNotBlank() } ?: "فيديو مستورد ${System.currentTimeMillis()}"
-        val retriever = android.media.MediaMetadataRetriever()
-        val duration = try {
-            retriever.setDataSource(context, uri)
-            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        } catch (_: Exception) {
-            0L
-        } finally {
-            runCatching { retriever.release() }
-        }
-        val parsed = VideoGrouping.parse(titleWithExt)
-        val now = System.currentTimeMillis() / 1000L
-        VideoTrackEntity(
-            uri = uri.toString(),
-            title = titleWithExt.substringBeforeLast('.', titleWithExt),
-            mimeType = context.contentResolver.getType(uri) ?: "video/*",
-            durationMs = duration,
-            sizeBytes = meta?.second ?: 0L,
-            dateAddedSec = existing?.dateAddedSec ?: now,
-            dateModifiedSec = now,
-            relativePath = existing?.relativePath ?: "مستورد",
-            seriesKey = parsed.seriesKey,
-            seriesTitle = parsed.seriesTitle,
-            seasonNumber = parsed.season,
-            episodeNumber = parsed.episode,
-            lastPositionMs = existing?.lastPositionMs ?: 0L,
-            lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
-            isTrashed = false,
-            trashedAtMs = 0L,
-            fileExtension = titleWithExt.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }.orEmpty()
-        ).also { dao.upsert(it) }
     }
 
     suspend fun updatePosition(uri: String, positionMs: Long) = withContext(Dispatchers.IO) {

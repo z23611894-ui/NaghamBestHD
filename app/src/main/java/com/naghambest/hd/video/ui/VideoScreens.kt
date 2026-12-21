@@ -16,6 +16,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -87,9 +90,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
     var pendingSdCopy by remember { mutableStateOf<List<VideoTrackEntity>>(emptyList()) }
 
     val context = LocalContext.current
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.importUris(uris)
-    }
+    val cappedVideoFling = rememberCappedVideoFlingBehavior()
     val sdFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && pendingSdCopy.isNotEmpty()) {
             runCatching {
@@ -102,8 +103,8 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
         pendingSdCopy = emptyList()
     }
 
-    LaunchedEffect(message) {
-        if (!message.isNullOrBlank()) {
+    LaunchedEffect(message, showPlayer) {
+        if (!showPlayer && !message.isNullOrBlank()) {
             snackbar.showSnackbar(message!!)
             viewModel.clearMessage()
         }
@@ -141,9 +142,6 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         Text(if (showTrash) "سلة الفيديو" else "مكتبة الفيديو", color = VGold, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                         Text("${videos.size} فيديو · التعديل الأحدث أولاً", color = VMuted, fontSize = 10.sp)
                     }
-                    IconButton(onClick = { importLauncher.launch(arrayOf("video/*")) }) {
-                        Icon(Icons.Default.Add, "استيراد فيديو", tint = VGold)
-                    }
                     IconButton(onClick = { showTrash = !showTrash; selectedFolderKey = null }) {
                         Icon(Icons.Default.DeleteSweep, "سلة الفيديو", tint = if (showTrash) VGold else VMuted)
                     }
@@ -170,6 +168,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                     showTrash -> {
                         if (trash.isEmpty()) EmptyVideoState("سلة الفيديو فارغة", "الفيديوهات التي تحذفها من المكتبة تظهر هنا")
                         else LazyColumn(
+                            flingBehavior = cappedVideoFling,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 95.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -193,6 +192,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         }
                         if (selectedFolder.items.isEmpty()) EmptyVideoState("لا توجد فيديوهات", "")
                         else LazyColumn(
+                            flingBehavior = cappedVideoFling,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 98.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -203,8 +203,9 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         }
                     }
                     tab == "folders" -> {
-                        if (folders.isEmpty()) EmptyVideoState("لم نعثر على فيديوهات", "امنح إذن الفيديو أو استورد ملفاتك من الجهاز")
+                        if (folders.isEmpty()) EmptyVideoState("لم نعثر على فيديوهات", "سيتم عرض فيديوهات الهاتف بعد اكتمال فحص المكتبة")
                         else LazyColumn(
+                            flingBehavior = cappedVideoFling,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 100.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -215,14 +216,15 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         }
                     }
                     else -> {
-                        if (videos.isEmpty()) EmptyVideoState("لم نعثر على فيديوهات", "امنح إذن الفيديو أو استورد ملفاتك من الجهاز")
+                        if (videos.isEmpty()) EmptyVideoState("لم نعثر على فيديوهات", "سيتم عرض فيديوهات الهاتف بعد اكتمال فحص المكتبة")
                         else LazyColumn(
+                            flingBehavior = cappedVideoFling,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 100.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(sortedVideos, key = { it.uri }) { item ->
-                                VideoFileRow(item, onClick = { viewModel.playVideo(item); showPlayer = true }, onLongPress = { pendingActions = listOf(item); Unit })
+                                VideoFileRow(item, onClick = { viewModel.playVideo(item, sortedVideos); showPlayer = true }, onLongPress = { pendingActions = listOf(item); Unit })
                             }
                         }
                     }
@@ -524,6 +526,19 @@ private fun VideoSettingGroup(title: String, icon: androidx.compose.ui.graphics.
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
+private fun rememberCappedVideoFlingBehavior(): FlingBehavior {
+    val platformFling = ScrollableDefaults.flingBehavior()
+    return remember(platformFling) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val limitedVelocity = initialVelocity.coerceIn(-2_400f, 2_400f)
+                return with(platformFling) { performFling(limitedVelocity) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onSettings: () -> Unit) {
     val controller by viewModel.controller.collectAsState()
     val item by viewModel.currentVideo.collectAsState()
@@ -533,6 +548,7 @@ private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onS
     val repeat by viewModel.repeat.collectAsState()
     val audioOnly by viewModel.audioOnly.collectAsState()
     val skip by viewModel.skipSeconds.collectAsState()
+    val playerMessage by viewModel.message.collectAsState()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var locked by rememberSaveable { mutableStateOf(false) }
@@ -543,6 +559,12 @@ private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onS
     LaunchedEffect(position, seeking) { if (!seeking) sliderValue = position.toFloat() }
     LaunchedEffect(controlsVisible, locked) {
         if (controlsVisible && !locked) { delay(4_500L); controlsVisible = false }
+    }
+    LaunchedEffect(playerMessage) {
+        if (!playerMessage.isNullOrBlank()) {
+            delay(6_000L)
+            viewModel.clearMessage()
+        }
     }
     BackHandler { if (locked) locked = false else onBack() }
 
@@ -642,10 +664,12 @@ private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onS
                         valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
                         colors = SliderDefaults.colors(thumbColor = VGold, activeTrackColor = VGold, inactiveTrackColor = Color(0xFF697386))
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PlayerControl(Icons.Default.Replay10, "رجوع", modifier = Modifier.weight(1f)) { viewModel.seekBy(-skip) }
-                        PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل", large = true, modifier = Modifier.weight(1.2f)) { viewModel.togglePlayPause() }
-                        PlayerControl(Icons.Default.Forward10, "تقديم", modifier = Modifier.weight(1f)) { viewModel.seekBy(skip) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PlayerControl(Icons.Default.SkipPrevious, "السابق", modifier = Modifier.weight(0.9f)) { viewModel.previousVideo() }
+                        PlayerControl(Icons.Default.Replay10, "رجوع", modifier = Modifier.weight(0.9f)) { viewModel.seekBy(-skip) }
+                        PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل", large = true, modifier = Modifier.weight(1.15f)) { viewModel.togglePlayPause() }
+                        PlayerControl(Icons.Default.Forward10, "تقديم", modifier = Modifier.weight(0.9f)) { viewModel.seekBy(skip) }
+                        PlayerControl(Icons.Default.SkipNext, "التالي", modifier = Modifier.weight(0.9f)) { viewModel.nextVideo() }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         PlayerControl(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار", active = repeat, modifier = Modifier.weight(1f)) { viewModel.toggleRepeat() }
@@ -662,6 +686,16 @@ private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onS
                     }
                 }
             }
+        }
+        if (!playerMessage.isNullOrBlank()) {
+            Text(
+                playerMessage!!,
+                color = VText,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 58.dp, start = 18.dp, end = 18.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(Color(0xDD7F1D1D)).padding(horizontal = 14.dp, vertical = 9.dp)
+            )
         }
     }
 }

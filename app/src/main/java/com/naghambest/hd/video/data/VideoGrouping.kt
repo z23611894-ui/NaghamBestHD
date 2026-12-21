@@ -21,9 +21,9 @@ object VideoGrouping {
 
     private val seasonEpisode = Regex("(?i)\\bS(\\d{1,2})[ ._-]*E(\\d{1,4})\\b")
     private val xSeasonEpisode = Regex("(?i)\\b(\\d{1,2})\\s*[x×]\\s*(\\d{1,4})\\b")
-    private val episodeWords = Regex("(?i)(?:episode|epis|ep|الحلقة|الحلقه|حلقة|حلقه|ح)(?:\\s*(?:رقم|no\\.?))?\\s*[._ -]*0*(\\d{1,4})\\b")
+    private val episodeWords = Regex("(?i)(?:episode|epis|ep|bölüm|bolum|الحلقة|الحلقه|حلقة|حلقه|ح)(?:\\s*(?:رقم|no\\.?))?\\s*[._ -]*0*(\\d{1,4})\\b")
     private val arabicOrdinalEpisode = Regex("(?:الحلقة|الحلقه|حلقة|حلقه)\\s*(?:رقم\\s*)?(الأولى|الاولى|الأول|الاول|الثانية|الثاني|الثالثة|الثالث|الرابعة|الرابع|الخامسة|الخامس|السادسة|السادس|السابعة|السابع|الثامنة|الثامن|التاسعة|التاسع|العاشرة|العاشر)(?!\\p{L})")
-    private val seasonWords = Regex("(?i)(?:season|part|الموسم|موسم|الجزء|جزء)\\s*[._ -]*0*(\\d{1,2})\\b")
+    private val seasonWords = Regex("(?i)(?:season|sezon|part|الموسم|موسم|الجزء|جزء)\\s*[._ -]*0*(\\d{1,2})\\b")
     private val seasonOrdinalWords = Regex("(?i)(?:season|part|الموسم|موسم|الجزء|جزء)\\s*(الأولى|الاولى|الأول|الاول|الثانية|الثاني|الثالثة|الثالث|الرابعة|الرابع|الخامسة|الخامس|السادسة|السادس|السابعة|السابع|الثامنة|الثامن|التاسعة|التاسع|العاشرة|العاشر)(?!\\p{L})")
     private val trailingNumber = Regex("(?:^|[\\s._-])0*(\\d{1,3})$")
 
@@ -168,10 +168,10 @@ object VideoGrouping {
                 key = "series:${item.seriesKey}"
                 title = item.seriesTitle.ifBlank { item.title }
             } else {
-                val path = item.relativePath.trim().trim('/')
-                val folderName = path.substringAfterLast('/', path).ifBlank { "مقاطع أخرى" }
-                key = if (path.isBlank()) "other:root" else "path:$path"
-                title = folderName
+                // Never mirror phone storage folders (SnapTube, Share, Download, etc.) in this virtual library.
+                // Unclassified videos remain in one app-only group; source files are never moved or renamed.
+                key = "other:unclassified"
+                title = "مقاطع أخرى"
             }
             folders.getOrPut(key) { mutableListOf() }.add(item)
             titles.putIfAbsent(key, title)

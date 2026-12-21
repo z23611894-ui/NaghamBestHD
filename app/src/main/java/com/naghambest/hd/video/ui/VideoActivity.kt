@@ -1,7 +1,6 @@
 package com.naghambest.hd.video.ui
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,8 +14,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 import com.naghambest.hd.video.VideoViewModel
 
 class VideoActivity : ComponentActivity() {
@@ -34,20 +31,26 @@ class VideoActivity : ComponentActivity() {
             )) {
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
-                ) { result ->
-                    if (result.values.any { it }) viewModel.scanLibrary()
+                ) { _ ->
+                    val fullAccess = if (Build.VERSION.SDK_INT >= 33) {
+                        ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+                    } else {
+                        ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                    }
+                    if (fullAccess) viewModel.scanLibrary(force = true) else viewModel.reportMissingVideoPermission()
                 }
                 LaunchedEffect(Unit) {
-                    val hasFullVideoAccess = Build.VERSION.SDK_INT >= 33 &&
+                    val hasFullVideoAccess = if (Build.VERSION.SDK_INT >= 33) {
                         ContextCompat.checkSelfPermission(
                             this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO
                         ) == PackageManager.PERMISSION_GRANTED
-                    val hasSelectedVideoAccess = Build.VERSION.SDK_INT >= 34 &&
+                    } else {
                         ContextCompat.checkSelfPermission(
-                            this@VideoActivity, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+                            this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE
                         ) == PackageManager.PERMISSION_GRANTED
+                    }
                     when {
-                        hasFullVideoAccess || hasSelectedVideoAccess -> viewModel.scanLibrary()
+                        hasFullVideoAccess -> viewModel.scanLibrary()
                         Build.VERSION.SDK_INT >= 34 -> permissionLauncher.launch(arrayOf(
                             Manifest.permission.READ_MEDIA_VIDEO,
                             "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
@@ -62,17 +65,6 @@ class VideoActivity : ComponentActivity() {
                 VideoLibraryApp(viewModel = viewModel, onBackToMusic = { finish() })
             }
         }
-        intent?.data?.let { uri ->
-            if (intent.type?.startsWith("video/") == true) {
-                lifecycleScope.launch { viewModel.importUris(listOf(uri)) }
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        if (intent.type?.startsWith("video/") == true) intent.data?.let { viewModel.importUris(listOf(it)) }
     }
 
     override fun onPause() {

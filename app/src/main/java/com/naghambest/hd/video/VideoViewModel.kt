@@ -11,6 +11,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.session.MediaController
@@ -107,6 +108,7 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var pendingStart: Pair<List<VideoTrackEntity>, String>? = null
+    private var activeQueue: List<VideoTrackEntity> = emptyList()
     private var pollJob: Job? = null
     private var playbackBuildJob: Job? = null
     private var playRequestVersion = 0L
@@ -160,6 +162,11 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
                         if (!isPlaying) saveCurrentPosition()
                     }
 
+                    override fun onPlayerError(error: PlaybackException) {
+                        _isPlaying.value = false
+                        _message.value = "تعذر تشغيل هذا الفيديو: ${error.errorCodeName}"
+                    }
+
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         val uri = mediaItem?.mediaId ?: return
                         _currentVideo.value = videos.value.firstOrNull { it.uri == uri }
@@ -207,57 +214,69 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importUris(uris: List<Uri>) = viewModelScope.launch {
-        var imported = 0
-        withContext(Dispatchers.IO) {
-            uris.forEach { uri ->
-                try { repository.importUri(uri); imported++ }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { /* keep importing the remaining selected videos */ }
-            }
-        }
-        _message.value = if (imported > 0) "تمت إضافة $imported فيديو" else "تعذر استيراد الفيديوهات المحددة"
-    }
-
-    fun playVideo(item: VideoTrackEntity, queue: List<VideoTrackEntity> = listOf(item)) {
-        // Only queue the selected episode and a bounded number of following episodes.
-        // Never create one MediaItem for every video in a phone-wide library.
-        val candidates = queue.filterNot { it.isTrashed }
+    fun playVideo(item: VideoTrackEntity, queue: List<VideoTrackEntity> = videos.value) {
+        // Retain the complete logical queue for next/previous, but give Media3 a bounded window.
+        val candidates = (queue.filterNot { it.isTrashed } + item).distinctBy { it.uri }
         val selectedIndex = candidates.indexOfFirst { it.uri == item.uri }
-        val playable = if (selectedIndex >= 0) {
-            candidates.drop(selectedIndex).take(MAX_QUEUE_ITEMS).ifEmpty { listOf(item) }
-        } else listOf(item)
+        if (selectedIndex < 0) return
+        activeQueue = candidates
+        val windowStart = (selectedIndex - MAX_QUEUE_BEFORE).coerceAtLeast(0)
+        val playable = candidates.drop(windowStart).take(MAX_QUEUE_ITEMS)
+        val mediaIndex = selectedIndex - windowStart
         val player = _controller.value
         if (player == null) {
-            pendingStart = playable to item.uri
+            pendingStart = candidates to item.uri
             _currentVideo.value = item
             _lastVideoUri.value = item.uri
             prefs.edit().putString(KEY_LAST_VIDEO, item.uri).apply()
             connectController()
             return
         }
-        val index = playable.indexOfFirst { it.uri == item.uri }
-        if (index < 0) return
         val request = ++playRequestVersion
         playbackBuildJob?.cancel()
         _currentVideo.value = item
         _lastVideoUri.value = item.uri
         prefs.edit().putString(KEY_LAST_VIDEO, item.uri).apply()
         playbackBuildJob = viewModelScope.launch {
-            val savedPosition = prefs.getLong("pos_${item.uri}", item.lastPositionMs).coerceAtLeast(0L)
-            val mediaItems = withContext(Dispatchers.Default) {
-                playable.map { video ->
-                    val metadata = MediaMetadata.Builder().setTitle(video.title).setArtist("نغم الأفضل · فيديو").build()
-                    MediaItem.Builder().setMediaId(video.uri).setUri(Uri.parse(video.uri)).setMediaMetadata(metadata).build()
+            try {
+                val savedPosition = prefs.getLong("pos_${item.uri}", item.lastPositionMs).coerceAtLeast(0L)
+                val mediaItems = withContext(Dispatchers.Default) {
+                    playable.map { video ->
+                        val metadata = MediaMetadata.Builder().setTitle(video.title).setArtist("نغم الأفضل · فيديو").build()
+                        MediaItem.Builder().setMediaId(video.uri).setUri(Uri.parse(video.uri)).setMediaMetadata(metadata).build()
+                    }
                 }
+                if (request != playRequestVersion || _controller.value !== player) return@launch
+                _position.value = savedPosition
+                _duration.value = item.durationMs.coerceAtLeast(0L)
+                player.setMediaItems(mediaItems, mediaIndex, savedPosition)
+                player.prepare()
+                player.play()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _isPlaying.value = false
+                _message.value = "تعذر فتح الفيديو: ${error.localizedMessage ?: error.javaClass.simpleName}"
             }
-            if (request != playRequestVersion || _controller.value !== player) return@launch
-            _position.value = savedPosition
-            _duration.value = item.durationMs.coerceAtLeast(0L)
-            player.setMediaItems(mediaItems, index, savedPosition)
-            player.prepare()
-            player.play()
         }
+    }
+
+    fun previousVideo() {
+        val queue = activeQueue.ifEmpty { videos.value }
+        val index = queue.indexOfFirst { it.uri == _currentVideo.value?.uri }
+        if (index > 0) playVideo(queue[index - 1], queue)
+        else seekTo(0L)
+    }
+
+    fun nextVideo() {
+        val queue = activeQueue.ifEmpty { videos.value }
+        val index = queue.indexOfFirst { it.uri == _currentVideo.value?.uri }
+        if (index >= 0 && index < queue.lastIndex) playVideo(queue[index + 1], queue)
+        else _message.value = "وصلت إلى آخر فيديو في هذه القائمة"
+    }
+
+    fun reportMissingVideoPermission() {
+        _message.value = "امنح نغم إذن الوصول إلى جميع الفيديوهات، وليس الصور/الفيديوهات المحددة فقط"
     }
 
     fun resumeLastVideo(): Boolean {
@@ -495,5 +514,6 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_REPEAT = "video_repeat"
         private const val KEY_SLEEP_END = "video_sleep_end"
         private const val MAX_QUEUE_ITEMS = 60
+        private const val MAX_QUEUE_BEFORE = 15
     }
 }

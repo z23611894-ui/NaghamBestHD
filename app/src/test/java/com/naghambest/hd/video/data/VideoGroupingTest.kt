@@ -56,4 +56,32 @@ class VideoGroupingTest {
         val episodeOrder = folders.single().items.map { it.episodeNumber }
         assertEquals(listOf(1, 2, 10), episodeOrder)
     }
+
+    @Test
+    fun turkishSeriesAndEpisodeLabelsAreRecognized() {
+        val parsed = VideoGrouping.parse("Kurtlar Vadisi Bölüm 12.mp4")
+        assertEquals("مراد علمدار", parsed.seriesKey)
+        assertEquals(12, parsed.episode)
+    }
+
+    @Test
+    fun unclassifiedVideosNeverExposePhoneFolderNames() {
+        fun item(name: String, uri: String, modified: Long, path: String): VideoTrackEntity {
+            val parsed = VideoGrouping.parse(name)
+            return VideoTrackEntity(
+                uri = uri, title = name, mimeType = "video/mp4", durationMs = 60_000L,
+                sizeBytes = 100L, dateAddedSec = modified, dateModifiedSec = modified,
+                relativePath = path, seriesKey = parsed.seriesKey, seriesTitle = parsed.seriesTitle,
+                seasonNumber = parsed.season, episodeNumber = parsed.episode
+            )
+        }
+        val folders = VideoGrouping.buildFolders(listOf(
+            item("random_clip_a.mp4", "a", 10, "Movies/SnapTube/"),
+            item("birthday_clip.mp4", "b", 20, "Download/Share/")
+        ))
+        assertEquals(1, folders.size)
+        assertEquals("مقاطع أخرى", folders.single().title)
+        assertEquals(setOf("a", "b"), folders.single().items.map { it.uri }.toSet())
+    }
+
 }

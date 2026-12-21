@@ -49,16 +49,9 @@
         <activity
             android:name=".video.ui.VideoActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTop"
-            android:screenOrientation="unspecified">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:mimeType="video/*" />
-            </intent-filter>
-        </activity>
+            android:screenOrientation="unspecified" />
 
         <service
             android:name=".video.playback.VideoPlaybackService"

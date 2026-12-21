@@ -78,7 +78,14 @@ class VideoPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.mediaId?.let(::restorePosition)
+                val id = mediaItem?.mediaId ?: return
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    // Clear the old resume point immediately; a pause/process death at the loop boundary
+                    // must not resurrect the previous cycle's position.
+                    persistPosition(id, 0L, forceDatabase = true)
+                } else {
+                    restorePosition(id)
+                }
             }
 
             override fun onPositionDiscontinuity(

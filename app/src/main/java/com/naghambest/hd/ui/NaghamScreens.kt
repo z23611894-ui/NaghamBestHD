@@ -15,6 +15,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -309,6 +312,7 @@ private fun LibraryScreen(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             LibraryTopBar(onSettings, onImport)
@@ -329,6 +333,7 @@ private fun LibraryScreen(
                 } else {
                     LazyColumn(
                         state = listState,
+                        flingBehavior = cappedLibraryFling,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -557,15 +562,53 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
 }
 
 @Composable
+private fun rememberCappedNaghamFlingBehavior(): FlingBehavior {
+    val platformFling = ScrollableDefaults.flingBehavior()
+    return remember(platformFling) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                val limitedVelocity = initialVelocity.coerceIn(-2_400f, 2_400f)
+                return with(platformFling) { performFling(limitedVelocity) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundation.lazy.LazyListState, itemCount: Int) {
     val scope = rememberCoroutineScope()
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
+    var requestedIndex by remember(itemCount) { mutableIntStateOf(0) }
+    var settleTarget by remember(itemCount) { mutableIntStateOf(-1) }
     val scrollFraction by remember(itemCount) {
         derivedStateOf {
             if (itemCount <= 1) 0f else (listState.firstVisibleItemIndex.toFloat() / (itemCount - 1)).coerceIn(0f, 1f)
         }
     }
+
+    // Coalesce finger movement to at most one bounded scroll step every 40 ms.
+    // This avoids scheduling a remeasure for every raw pointer delta on long libraries.
+    LaunchedEffect(dragging, settleTarget, itemCount) {
+        if (itemCount <= 0) return@LaunchedEffect
+        while (true) {
+            val target = if (dragging) requestedIndex else settleTarget
+            if (target < 0) break
+            val current = listState.firstVisibleItemIndex.coerceIn(0, itemCount - 1)
+            if (current == target) {
+                if (!dragging) {
+                    settleTarget = -1
+                    break
+                }
+                delay(40L)
+                continue
+            }
+            val step = (target - current).coerceIn(-2, 2)
+            listState.scrollToItem((current + step).coerceIn(0, itemCount - 1))
+            delay(40L)
+        }
+    }
+
     Column(modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }, modifier = Modifier.size(23.dp)) {
             Icon(Icons.Default.KeyboardArrowUp, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
@@ -574,15 +617,17 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
             Modifier.weight(1f).fillMaxWidth().pointerInput(itemCount) {
                 detectVerticalDragGestures(
                     onDragStart = { point ->
+                        settleTarget = -1
                         dragging = true
                         dragFraction = (point.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        requestedIndex = (dragFraction * (itemCount - 1).coerceAtLeast(0)).roundToInt()
                     },
-                    onDragEnd = { dragging = false },
-                    onDragCancel = { dragging = false },
+                    onDragEnd = { dragging = false; settleTarget = requestedIndex },
+                    onDragCancel = { dragging = false; settleTarget = requestedIndex },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         dragFraction = (dragFraction + dragAmount / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        if (itemCount > 0) listState.requestScrollToItem((dragFraction * (itemCount - 1)).roundToInt())
+                        requestedIndex = (dragFraction * (itemCount - 1).coerceAtLeast(0)).roundToInt()
                     }
                 )
             },

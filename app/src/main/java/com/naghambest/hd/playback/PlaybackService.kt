@@ -36,7 +36,7 @@ class PlaybackService : MediaSessionService() {
         when (headsetTapCount) {
             1 -> if (player.isPlaying) player.pause() else player.play()
             2 -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
-            3 -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+            3 -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else restartCurrentTrackFromBeginning()
         }
         headsetTapCount = 0
     }
@@ -100,12 +100,18 @@ class PlaybackService : MediaSessionService() {
                 if (oldId != null && oldId != newId) {
                     persistPosition(oldId, oldPosition.positionMs)
                 } else if (newId != null && reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    persistPosition(newId, newPosition.positionMs)
+                    persistPosition(newId, newPosition.positionMs, allowZero = newPosition.positionMs == 0L)
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.mediaId?.let { restorePosition(it) }
+                val id = mediaItem?.mediaId ?: return
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    // Clear the saved offset immediately so pause/exit at the loop boundary stays at zero.
+                    persistPosition(id, 0L, allowZero = true)
+                } else {
+                    restorePosition(id)
+                }
             }
         })
         val activityIntent = Intent(this, com.naghambest.hd.MainActivity::class.java)
@@ -134,7 +140,11 @@ class PlaybackService : MediaSessionService() {
                             return true
                         }
                         KeyEvent.KEYCODE_MEDIA_NEXT -> { player.seekToNextMediaItem(); return true }
-                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { player.seekToPreviousMediaItem(); return true }
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                            if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+                            else restartCurrentTrackFromBeginning()
+                            return true
+                        }
                         KeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); return true }
                         KeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); return true }
                     }
@@ -180,11 +190,11 @@ class PlaybackService : MediaSessionService() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_SLEEP_END).apply()
     }
 
-    private fun persistPosition(mediaId: String, positionMs: Long): Job {
+    private fun persistPosition(mediaId: String, positionMs: Long, allowZero: Boolean = false): Job {
         val safe = positionMs.coerceAtLeast(0L)
         val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
         val prevSaved = prefs.getLong("pos_$mediaId", 0L)
-        val finalPos = if (safe == 0L && prevSaved > 1_500L) prevSaved else safe
+        val finalPos = if (!allowZero && safe == 0L && prevSaved > 1_500L) prevSaved else safe
 
         val shouldWritePrefs = finalPos != prevSaved ||
             prefs.getString("last_track_uri", null) != mediaId
@@ -203,13 +213,29 @@ class PlaybackService : MediaSessionService() {
                 val dbPos = NaghamDatabase.get(this@PlaybackService)
                     .audioDao()
                     .byUri(mediaId)?.lastPositionMs ?: 0L
-                val dbFinal = if (finalPos == 0L && dbPos > 1_500L) dbPos else finalPos
+                val dbFinal = if (!allowZero && finalPos == 0L && dbPos > 1_500L) dbPos else finalPos
                 if (dbFinal != dbPos) {
                     NaghamDatabase.get(this@PlaybackService)
                         .audioDao()
                         .updatePosition(mediaId, dbFinal)
                 }
             }
+        }
+    }
+
+    private fun restartCurrentTrackFromBeginning() {
+        val id = player.currentMediaItem?.mediaId ?: return
+        // Explicit user action: clear the remembered offset before seeking so the zero is not rejected as stale.
+        val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
+        prefs.edit()
+            .putLong("pos_$id", 0L)
+            .putString("last_played_uri", id)
+            .putString("last_track_uri", id)
+            .putLong("last_played_pos_ms", 0L)
+            .apply()
+        player.seekTo(0L)
+        serviceScope.launch {
+            runCatching { NaghamDatabase.get(this@PlaybackService).audioDao().updatePosition(id, 0L) }
         }
     }
 
