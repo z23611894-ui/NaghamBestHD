@@ -10,12 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -213,7 +206,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     },
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
-                    onOpenPlayer = { page = AppPage.PLAYER }
+                    onOpenPlayer = { page = AppPage.PLAYER },
+                    onVideo = { context.startActivity(Intent(context, com.naghambest.hd.video.ui.VideoActivity::class.java)) }
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
@@ -298,7 +292,8 @@ private fun LibraryScreen(
     onResume: () -> Unit,
     sleepEndsAt: Long,
     onCancelSleep: () -> Unit,
-    onOpenPlayer: () -> Unit
+    onOpenPlayer: () -> Unit,
+    onVideo: () -> Unit
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -323,7 +318,7 @@ private fun LibraryScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = if (current != null) 104.dp else 20.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(tracks, key = { _, item -> item.uri }) { _, item ->
@@ -343,9 +338,10 @@ private fun LibraryScreen(
                 }
             }
         }
+        AudioVideoBottomNavigation(onVideo = onVideo, modifier = Modifier.align(Alignment.BottomCenter))
         val resumeTrack = current ?: lastSavedTrack
             if (resumeTrack != null) {
-                ResumeCard(resumeTrack, onResume, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 20.dp))
+                ResumeCard(resumeTrack, onResume, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 78.dp))
         }
     }
 }
@@ -574,7 +570,7 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         dragFraction = (dragFraction + dragAmount / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        scope.launch { if (itemCount > 0) listState.scrollToItem((dragFraction * (itemCount - 1)).roundToInt()) }
+                        if (itemCount > 0) listState.requestScrollToItem((dragFraction * (itemCount - 1)).roundToInt())
                     }
                 )
             },
@@ -599,7 +595,7 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
 private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(58.dp).shadow(18.dp, RoundedCornerShape(29.dp)),
+        modifier = modifier.size(58.dp),
         color = Color(0xFF1F2418),
         shape = RoundedCornerShape(29.dp),
         border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFD1D5DB))
@@ -843,22 +839,12 @@ private fun PlayerScreen(
 
 @Composable
 private fun Waveform(playing: Boolean) {
-    val phase = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(playing) {
-        if (playing) {
-            while (true) {
-                phase.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
-                phase.animateTo(0f, tween(900, easing = FastOutSlowInEasing))
-            }
-        } else {
-            phase.snapTo(0f)
-        }
-    }
+    // Static waveform: avoids an endless animation/recomposition during long audio sessions.
     Canvas(Modifier.fillMaxWidth().height(42.dp)) {
         val colors = listOf(Color(0xFF64748B), Color(0xFFCBD5E1), Champagne, RoyalGold, Color(0xFFCBD5E1), Champagne, RoyalGold)
         val barWidth = size.width / 18f
         for (i in 0 until 7) {
-            val factor = if (playing) (0.28f + 0.72f * kotlin.math.abs(kotlin.math.sin(phase.value * Math.PI + i * 0.78)).toFloat()) else 0.22f + (i % 3) * 0.04f
+            val factor = (if (playing) 0.58f else 0.32f) + (i % 4) * 0.09f
             val height = size.height * factor
             val x = size.width * (i + 1) / 8f
             drawRoundRect(
@@ -1453,3 +1439,24 @@ private fun formatSize(bytes: Long): String = when {
     bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
     else -> "$bytes B"
 }
+
+@Composable
+private fun AudioVideoBottomNavigation(onVideo: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().background(Color(0xFF090E17))
+            .border(0.6.dp, Color(0xFF263248), RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp))
+            .navigationBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+            Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(19.dp))
+            Text("الموسيقى", color = Champagne, fontSize = 9.sp)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onVideo).padding(horizontal = 14.dp, vertical = 2.dp)) {
+            Icon(Icons.Default.VideoLibrary, null, tint = TextMuted, modifier = Modifier.size(19.dp))
+            Text("الفيديو", color = TextMuted, fontSize = 9.sp)
+        }
+    }
+}
+

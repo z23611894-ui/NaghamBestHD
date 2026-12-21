@@ -63,6 +63,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-common:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.documentfile:documentfile:1.1.0")
 
     val room = "2.8.5"
     implementation("androidx.room:room-runtime:$room")
