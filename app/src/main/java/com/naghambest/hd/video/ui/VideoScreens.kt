@@ -171,7 +171,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         if (trash.isEmpty()) EmptyVideoState("سلة الفيديو فارغة", "الفيديوهات التي تحذفها من المكتبة تظهر هنا")
                         else LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, top = 8.dp, bottom = 95.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 95.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(trash, key = { it.uri }) { item ->
@@ -194,7 +194,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         if (selectedFolder.items.isEmpty()) EmptyVideoState("لا توجد فيديوهات", "")
                         else LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, top = 6.dp, bottom = 98.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 98.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(selectedFolder.items, key = { it.uri }) { item ->
@@ -206,7 +206,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         if (folders.isEmpty()) EmptyVideoState("لم نعثر على فيديوهات", "امنح إذن الفيديو أو استورد ملفاتك من الجهاز")
                         else LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, top = 7.dp, bottom = 100.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 100.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(folders, key = { it.key }) { folder ->
@@ -218,7 +218,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                         if (videos.isEmpty()) EmptyVideoState("لم نعثر على فيديوهات", "امنح إذن الفيديو أو استورد ملفاتك من الجهاز")
                         else LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, top = 7.dp, bottom = 100.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 100.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(sortedVideos, key = { it.uri }) { item ->
