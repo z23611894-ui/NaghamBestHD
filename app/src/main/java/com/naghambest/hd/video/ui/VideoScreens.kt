@@ -175,7 +175,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(trash, key = { it.uri }) { item ->
-                                VideoFileRow(item, onClick = {}, onLongPress = { pendingActions = listOf(item) },
+                                VideoFileRow(item, onClick = {}, onLongPress = { pendingActions = listOf(item); Unit },
                                     trailing = {
                                         TextButton(onClick = { viewModel.restore(item) }) { Text("استعادة", color = VGold, fontSize = 11.sp) }
                                     })
@@ -198,7 +198,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(selectedFolder.items, key = { it.uri }) { item ->
-                                VideoFileRow(item, onClick = { viewModel.playVideo(item, selectedFolder.items); showPlayer = true }, onLongPress = { pendingActions = listOf(item) })
+                                VideoFileRow(item, onClick = { viewModel.playVideo(item, selectedFolder.items); showPlayer = true }, onLongPress = { pendingActions = listOf(item); Unit })
                             }
                         }
                     }
@@ -210,7 +210,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(folders, key = { it.key }) { folder ->
-                                VideoFolderRow(folder, onClick = { selectedFolderKey = folder.key }, onLongPress = { pendingActions = folder.items })
+                                VideoFolderRow(folder, onClick = { selectedFolderKey = folder.key }, onLongPress = { pendingActions = folder.items; Unit })
                             }
                         }
                     }
@@ -222,7 +222,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(sortedVideos, key = { it.uri }) { item ->
-                                VideoFileRow(item, onClick = { viewModel.playVideo(item); showPlayer = true }, onLongPress = { pendingActions = listOf(item) })
+                                VideoFileRow(item, onClick = { viewModel.playVideo(item); showPlayer = true }, onLongPress = { pendingActions = listOf(item); Unit })
                             }
                         }
                     }
