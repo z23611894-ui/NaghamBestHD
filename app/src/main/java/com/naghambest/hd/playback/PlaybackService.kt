@@ -44,7 +44,7 @@ class PlaybackService : MediaSessionService() {
     private val persistPosition = object : Runnable {
         override fun run() {
             if (player.isPlaying) saveCurrentPosition()
-            handler.postDelayed(this, 1_000L)
+            handler.postDelayed(this, 5_000L)
         }
     }
 
@@ -179,17 +179,33 @@ class PlaybackService : MediaSessionService() {
 
     private fun persistPosition(mediaId: String, positionMs: Long): Job {
         val safe = positionMs.coerceAtLeast(0L)
-        getSharedPreferences(POSITION_PREFS, MODE_PRIVATE).edit()
-            .putLong("pos_$mediaId", safe)
-            .putString("last_played_uri", mediaId)
-            .putString("last_track_uri", mediaId)
-            .putLong("last_played_pos_ms", safe)
-            .apply()
+        val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
+        val prevSaved = prefs.getLong("pos_$mediaId", 0L)
+        val finalPos = if (safe == 0L && prevSaved > 1_500L) prevSaved else safe
+
+        val shouldWritePrefs = finalPos != prevSaved ||
+            prefs.getString("last_track_uri", null) != mediaId
+
+        if (shouldWritePrefs) {
+            prefs.edit()
+                .putLong("pos_$mediaId", finalPos)
+                .putString("last_played_uri", mediaId)
+                .putString("last_track_uri", mediaId)
+                .putLong("last_played_pos_ms", finalPos)
+                .apply()
+        }
+
         return serviceScope.launch {
             runCatching {
-                NaghamDatabase.get(this@PlaybackService)
+                val dbPos = NaghamDatabase.get(this@PlaybackService)
                     .audioDao()
-                    .updatePosition(mediaId, safe)
+                    .byUri(mediaId)?.lastPositionMs ?: 0L
+                val dbFinal = if (finalPos == 0L && dbPos > 1_500L) dbPos else finalPos
+                if (dbFinal != dbPos) {
+                    NaghamDatabase.get(this@PlaybackService)
+                        .audioDao()
+                        .updatePosition(mediaId, dbFinal)
+                }
             }
         }
     }
