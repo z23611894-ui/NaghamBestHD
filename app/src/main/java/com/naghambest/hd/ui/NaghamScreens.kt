@@ -151,8 +151,20 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     var sortMode by rememberSaveable {
         mutableStateOf(SortMode.fromKey(context.getSharedPreferences("nagham_preferences", 0).getInt("sort_mode", 0)))
     }
-    val libraryTracks = remember(tracks, sortMode, search) { sortedTracks(tracks, sortMode, search) }
-    val playbackQueue = remember(tracks, sortMode) { sortedTracks(tracks, sortMode, "") }
+    val playbackQueue by produceState(initialValue = tracks, key1 = tracks, key2 = sortMode) {
+        value = withContext(Dispatchers.Default) { sortedTracks(tracks, sortMode, "") }
+    }
+    val libraryTracks by produceState(initialValue = tracks, key1 = playbackQueue, key2 = search) {
+        if (search.isBlank()) {
+            value = playbackQueue
+        } else {
+            delay(160L)
+            val query = search.trim()
+            value = withContext(Dispatchers.Default) {
+                playbackQueue.filter { it.title.contains(query, ignoreCase = true) }
+            }
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.importUris(uris)
     }

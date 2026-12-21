@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -41,20 +42,38 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = VideoRepository(application, db.videoDao())
     private val prefs = application.getSharedPreferences("nagham_video_preferences", 0)
 
-    val videos: StateFlow<List<VideoTrackEntity>> = repository.active.map { source ->
-        withContext(Dispatchers.Default) {
-            source.map { item ->
-                val position = prefs.getLong("pos_${item.uri}", item.lastPositionMs).coerceAtLeast(0L)
-                if (position == item.lastPositionMs) item else item.copy(lastPositionMs = position)
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    val videos: StateFlow<List<VideoTrackEntity>> = repository.active
+        .map { source ->
+            withContext(Dispatchers.Default) {
+                source.map { item ->
+                    val position = prefs.getLong("pos_${item.uri}", item.lastPositionMs).coerceAtLeast(0L)
+                    if (position == item.lastPositionMs) item else item.copy(lastPositionMs = position)
+                }
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val trash: StateFlow<List<VideoTrackEntity>> = repository.trash.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
-    val folders = videos.map { source ->
-        withContext(Dispatchers.Default) { com.naghambest.hd.video.data.VideoGrouping.buildFolders(source) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .catch { error ->
+            _message.value = "تعذر تحميل فهرس الفيديو: ${error.localizedMessage ?: "خطأ في قاعدة البيانات"}"
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val trash: StateFlow<List<VideoTrackEntity>> = repository.trash
+        .catch { error ->
+            _message.value = "تعذر قراءة سلة الفيديو: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val folders = videos
+        .map { source ->
+            withContext(Dispatchers.Default) { com.naghambest.hd.video.data.VideoGrouping.buildFolders(source) }
+        }
+        .catch { error ->
+            _message.value = "تعذر تجميع مجلدات الفيديو: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _controller = MutableStateFlow<MediaController?>(null)
     val controller: StateFlow<MediaController?> = _controller.asStateFlow()
@@ -68,8 +87,6 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     val duration: StateFlow<Long> = _duration.asStateFlow()
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -95,7 +112,8 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     private var playRequestVersion = 0L
 
     init {
-        connectController()
+        // Do not create an ExoPlayer/MediaSession just to browse the video library.
+        // The dedicated playback service is connected only after the user chooses a video.
         pollJob = viewModelScope.launch {
             while (true) {
                 val player = _controller.value
@@ -113,47 +131,70 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun connectController() {
-        val token = SessionToken(app, ComponentName(app, VideoPlaybackService::class.java))
-        controllerFuture = MediaController.Builder(app, token).buildAsync().also { future ->
-            future.addListener({
-                runCatching {
-                    val mediaController = future.get()
-                    _controller.value = mediaController
-                    mediaController.addListener(object : Player.Listener {
-                        override fun onIsPlayingChanged(isPlaying: Boolean) {
-                            _isPlaying.value = isPlaying
-                            if (!isPlaying) saveCurrentPosition()
-                        }
+    private var controllerConnecting = false
 
-                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                            val uri = mediaItem?.mediaId ?: return
-                            _currentVideo.value = videos.value.firstOrNull { it.uri == uri }
-                            _currentVideo.value?.let { item ->
-                                _lastVideoUri.value = item.uri
-                                prefs.edit().putString(KEY_LAST_VIDEO, item.uri).apply()
-                            }
-                            _position.value = mediaController.currentPosition.coerceAtLeast(0L)
+    private fun connectController() {
+        if (_controller.value != null || controllerConnecting) return
+        controllerConnecting = true
+        val token = SessionToken(app, ComponentName(app, VideoPlaybackService::class.java))
+        val future = runCatching { MediaController.Builder(app, token).buildAsync() }
+            .getOrElse { error ->
+                controllerConnecting = false
+                _message.value = "تعذر تهيئة خدمة الفيديو: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                return
+            }
+        controllerFuture = future
+        future.addListener({
+            val mediaController = runCatching { future.get() }.getOrElse { error ->
+                controllerConnecting = false
+                controllerFuture = null
+                _message.value = "تعذر الاتصال بمشغل الفيديو: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                return@addListener
+            }
+            controllerConnecting = false
+            runCatching {
+                _controller.value = mediaController
+                mediaController.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        _isPlaying.value = isPlaying
+                        if (!isPlaying) saveCurrentPosition()
+                    }
+
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val uri = mediaItem?.mediaId ?: return
+                        _currentVideo.value = videos.value.firstOrNull { it.uri == uri }
+                        _currentVideo.value?.let { item ->
+                            _lastVideoUri.value = item.uri
+                            prefs.edit().putString(KEY_LAST_VIDEO, item.uri).apply()
                         }
-                    })
-                    applyPlaybackSettings()
-                    pendingStart?.let { (queue, uri) ->
-                        pendingStart = null
-                        queue.firstOrNull { it.uri == uri }?.let { playVideo(it, queue) }
+                        _position.value = mediaController.currentPosition.coerceAtLeast(0L)
                     }
-                    mediaController.currentMediaItem?.mediaId?.let { id ->
-                        _currentVideo.value = videos.value.firstOrNull { it.uri == id }
-                    }
+                })
+                applyPlaybackSettings()
+                pendingStart?.let { (queue, uri) ->
+                    pendingStart = null
+                    queue.firstOrNull { it.uri == uri }?.let { playVideo(it, queue) }
                 }
-            }, ContextCompat.getMainExecutor(app))
-        }
+                mediaController.currentMediaItem?.mediaId?.let { id ->
+                    _currentVideo.value = videos.value.firstOrNull { it.uri == id }
+                }
+            }.onFailure { error ->
+                _message.value = "تعذر تجهيز جلسة الفيديو: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            }
+        }, ContextCompat.getMainExecutor(app))
     }
 
-    fun scanLibrary() = viewModelScope.launch {
+    fun scanLibrary(force: Boolean = false) = viewModelScope.launch {
         if (_busy.value) return@launch
+        val now = System.currentTimeMillis()
+        val lastScan = prefs.getLong(KEY_LAST_SCAN, 0L)
+        // Opening the section again should not rescan the entire phone each time.
+        // The refresh button explicitly bypasses this short cache.
+        if (!force && lastScan > 0L && now - lastScan in 0L until SCAN_CACHE_MS) return@launch
         _busy.value = true
         try {
             val count = withContext(Dispatchers.IO) { repository.scanDevice() }
+            prefs.edit().putLong(KEY_LAST_SCAN, System.currentTimeMillis()).apply()
             _message.value = "تم تحديث مكتبة الفيديو: $count ملف"
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -192,6 +233,7 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
             _currentVideo.value = item
             _lastVideoUri.value = item.uri
             prefs.edit().putString(KEY_LAST_VIDEO, item.uri).apply()
+            connectController()
             return
         }
         val index = playable.indexOfFirst { it.uri == item.uri }
@@ -443,6 +485,8 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val KEY_LAST_VIDEO = "last_video_uri"
+        private const val KEY_LAST_SCAN = "video_last_scan_at"
+        private const val SCAN_CACHE_MS = 60_000L
         private const val KEY_SPEED = "video_speed"
         private const val KEY_PITCH = "video_pitch"
         private const val KEY_SKIP = "video_skip_seconds"

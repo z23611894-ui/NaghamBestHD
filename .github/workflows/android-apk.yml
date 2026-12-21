@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nagham-android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-debug-apk:
     name: Build and verify debug APK
@@ -29,7 +33,7 @@ jobs:
           gradle-version: "8.13"
 
       - name: Build APK
-        run: gradle --no-daemon clean assembleDebug
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
 
       - name: Verify APK exists
         shell: bash

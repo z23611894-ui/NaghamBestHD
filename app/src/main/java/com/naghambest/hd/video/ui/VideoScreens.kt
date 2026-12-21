@@ -65,7 +65,7 @@ private val VText = Color(0xFFF3F5F8)
 private val VMuted = Color(0xFF9BA7B8)
 private val VRed = Color(0xFFFF7787)
 
-private val thumbnailCache = object : LruCache<String, Bitmap>(6 * 1024) {
+private val thumbnailCache = object : LruCache<String, Bitmap>(4 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
 }
 
@@ -147,7 +147,7 @@ fun VideoLibraryApp(viewModel: VideoViewModel, onBackToMusic: () -> Unit) {
                     IconButton(onClick = { showTrash = !showTrash; selectedFolderKey = null }) {
                         Icon(Icons.Default.DeleteSweep, "سلة الفيديو", tint = if (showTrash) VGold else VMuted)
                     }
-                    IconButton(onClick = viewModel::scanLibrary, enabled = !busy) {
+                    IconButton(onClick = { viewModel.scanLibrary(force = true) }, enabled = !busy) {
                         Icon(Icons.Default.Refresh, "تحديث الفيديوهات", tint = VGold)
                     }
                     IconButton(onClick = { showSettings = true }) {
@@ -337,7 +337,7 @@ private fun VideoThumbnail(uriString: String) {
                 thumbnailCache.get(uriString) ?: runCatching {
                     val uri = android.net.Uri.parse(uriString)
                     val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        context.contentResolver.loadThumbnail(uri, Size(320, 180), null)
+                        context.contentResolver.loadThumbnail(uri, Size(192, 108), null)
                     } else {
                         val retriever = android.media.MediaMetadataRetriever()
                         try {

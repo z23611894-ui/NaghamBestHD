@@ -134,10 +134,20 @@ object VideoGrouping {
             .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
             .replace(Regex("\\s+"), " ")
+        val compact = key.replace(" ", "")
         return when {
-            key == "المؤسس عثمان" || key == "عثمان" || key == "kurulus osman" || key == "kuruluş osman" ||
-                key.contains("المؤسس عثمان") || key.contains("kurulus osman") || key.contains("kuruluş osman") -> "عثمان"
-            key == "وادي الذئاب" || key == "مراد علمدار" || key.contains("وادي الذئاب") || key.contains("مراد علمدار") -> "مراد علمدار"
+            key.contains("المؤسس عثمان") || key == "عثمان" ||
+                compact.contains("kurulusosman") || compact == "osmanghazi" ||
+                compact.contains("founderosman") -> "عثمان"
+            key.contains("وادي الذئاب") || key.contains("مراد علمدار") ||
+                compact in setOf(
+                    "muratalemdar",
+                    "muradalemdar",
+                    "polatalemdar",
+                    "valleyofthewolves",
+                    "valleyofwolves",
+                    "kurtlarvadisi"
+                ) -> "مراد علمدار"
             else -> key
         }
     }

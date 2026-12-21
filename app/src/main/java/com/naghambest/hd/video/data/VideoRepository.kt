@@ -84,7 +84,7 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                     trashedAtMs = old?.trashedAtMs ?: 0L,
                     fileExtension = name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }.orEmpty()
                 )
-                if (batch.size >= 160) {
+                if (batch.size >= 400) {
                     dao.upsertAll(batch.toList())
                     count += batch.size
                     batch.clear()
