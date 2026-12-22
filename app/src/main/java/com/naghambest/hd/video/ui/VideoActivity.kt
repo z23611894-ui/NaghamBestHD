@@ -21,17 +21,11 @@ class VideoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runCatching {
+        try {
             window.statusBarColor = android.graphics.Color.rgb(5, 7, 12)
             window.navigationBarColor = android.graphics.Color.rgb(5, 7, 12)
             viewModel = ViewModelProvider(this)[VideoViewModel::class.java]
-
-            intent?.data?.let { uri ->
-                viewModel.playExternalVideo(uri)
-            }
-        }.onFailure {
-            // Safe fallback if initialization encounters any exception
-        }
+        } catch (_: Exception) {}
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
@@ -41,17 +35,17 @@ class VideoActivity : ComponentActivity() {
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) { _ ->
-                    runCatching {
+                    try {
                         val fullAccess = if (Build.VERSION.SDK_INT >= 33) {
                             ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
                         } else {
                             ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
                         }
                         if (fullAccess) viewModel.scanLibrary(force = true) else viewModel.reportMissingVideoPermission()
-                    }
+                    } catch (_: Exception) {}
                 }
                 LaunchedEffect(Unit) {
-                    runCatching {
+                    try {
                         val hasFullVideoAccess = if (Build.VERSION.SDK_INT >= 33) {
                             ContextCompat.checkSelfPermission(
                                 this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO
@@ -73,7 +67,7 @@ class VideoActivity : ComponentActivity() {
                             ) == PackageManager.PERMISSION_GRANTED -> viewModel.scanLibrary()
                             else -> permissionLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
                         }
-                    }
+                    } catch (_: Exception) {}
                 }
                 VideoLibraryApp(viewModel = viewModel, onBackToMusic = { finish() })
             }
@@ -81,9 +75,9 @@ class VideoActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        runCatching {
+        try {
             if (::viewModel.isInitialized) viewModel.onHostBackground()
-        }
+        } catch (_: Exception) {}
         super.onPause()
     }
 }
