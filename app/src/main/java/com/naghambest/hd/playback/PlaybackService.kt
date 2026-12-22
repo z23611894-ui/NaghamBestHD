@@ -73,9 +73,6 @@ class PlaybackService : MediaSessionService() {
         player = ExoPlayer.Builder(this)
             .setSeekBackIncrementMs(skipMs)
             .setSeekForwardIncrementMs(skipMs)
-            // The notification/headset Previous command must select the prior track,
-            // not restart the current track after the default 3-second threshold.
-            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .build()
         player.setAudioAttributes(
             AudioAttributes.Builder()

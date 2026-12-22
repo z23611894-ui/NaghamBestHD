@@ -26,6 +26,33 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
     val active: Flow<List<AudioTrackEntity>> = dao.observeActive()
     val trash: Flow<List<AudioTrackEntity>> = dao.observeTrash()
 
+    suspend fun restore(uri: String) = withContext(Dispatchers.IO) { dao.restore(uri) }
+
+    suspend fun renameTrack(uri: String, newTitle: String) = withContext(Dispatchers.IO) {
+        dao.updateTitle(uri, newTitle)
+        // Optionally try to rename in MediaStore if it's a display name change
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val values = android.content.ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, newTitle)
+                }
+                context.contentResolver.update(Uri.parse(uri), values, null, null)
+            } catch (e: Exception) {
+                // If it fails (e.g. RecoverableSecurityException), we still updated the DB title for app display.
+            }
+        }
+    }
+
+    suspend fun deleteTrack(uriString: String) = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(uriString)
+        try {
+            context.contentResolver.delete(uri, null, null)
+        } catch (e: Exception) {
+            // If failed via content resolver, delete from DB anyway if we want "immediate" removal from UI
+        }
+        dao.deletePermanently(uriString)
+    }
+
     suspend fun scanDevice(): Int = withContext(Dispatchers.IO) {
         val previous = dao.allOnce().associateBy { it.uri }
         val projection = mutableListOf(

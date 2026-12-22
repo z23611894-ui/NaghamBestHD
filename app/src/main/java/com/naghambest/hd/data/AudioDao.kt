@@ -43,4 +43,7 @@ interface AudioDao {
 
     @Query("UPDATE audio_tracks SET isTrashed = 1, trashReason = :reason, deletedAtMs = :deletedAt WHERE isTrashed = 0")
     suspend fun moveAllToTrash(reason: String, deletedAt: Long)
+
+    @Query("UPDATE audio_tracks SET title = :newTitle WHERE uri = :uri")
+    suspend fun updateTitle(uri: String, newTitle: String)
 }

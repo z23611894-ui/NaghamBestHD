@@ -178,6 +178,29 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
             }
     }
 
+    fun restore(uri: String) { viewModelScope.launch { repository.restore(uri) } }
+
+    fun renameTrack(uri: String, newName: String) {
+        viewModelScope.launch {
+            repository.renameTrack(uri, newName)
+        }
+    }
+
+    fun deleteCurrentTrack() {
+        val currentUri = _currentTrack.value?.uri ?: return
+        viewModelScope.launch {
+            val player = _controller.value
+            if (player?.hasNextMediaItem() == true) {
+                player.seekToNextMediaItem()
+            } else if (player?.hasPreviousMediaItem() == true) {
+                player.seekToPreviousMediaItem()
+            } else {
+                player?.stop()
+            }
+            repository.deleteTrack(currentUri)
+        }
+    }
+
     fun scanLibrary() = viewModelScope.launch {
         runCatching { repository.scanDevice() }
             .onSuccess { _message.value = "تم تحديث المكتبة: $it ملف" }

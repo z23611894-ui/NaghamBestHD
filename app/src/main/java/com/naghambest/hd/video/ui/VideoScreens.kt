@@ -662,7 +662,19 @@ private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onS
                         onValueChange = { seeking = true; sliderValue = it },
                         onValueChangeFinished = { viewModel.seekTo(sliderValue.toLong()); seeking = false },
                         valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                        colors = SliderDefaults.colors(thumbColor = VGold, activeTrackColor = VGold, inactiveTrackColor = Color(0xFF697386))
+                        modifier = Modifier.fillMaxWidth().drawBehind {
+                            val y = size.height / 2f
+                            drawLine(
+                                brush = Brush.horizontalGradient(listOf(Color(0xFFFFF3C4), Color(0xFFD4AF37), Color(0xFFB76E79), Color(0xFFC0C5CE), Color(0xFF8E95A0))),
+                                start = Offset(0f, y), end = Offset(size.width, y),
+                                strokeWidth = 8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFFC0C5CE),
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent
+                        )
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                         PlayerControl(Icons.Default.SkipPrevious, "السابق", modifier = Modifier.weight(0.9f)) { viewModel.previousVideo() }

@@ -80,7 +80,7 @@ private val Gem = Color(0xFF141A28)
 private val GemActive = Color(0xFF26324D)
 private val Danger = Color(0xFFFB7185)
 
-private enum class AppPage { LIBRARY, PLAYER, TRASH, CONVERTER }
+private enum class AppPage { LIBRARY, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
 
 private enum class SortMode(val title: String, val key: Int) {
     NEWEST_DEVICE("الأحدث تنزيلاً على الهاتف", 0),
@@ -249,6 +249,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onBack = { page = AppPage.LIBRARY },
                     onImportAudio = { importLauncher.launch(arrayOf("audio/*")) }
                 )
+                AppPage.COLOR_PREVIEW -> ColorPreviewScreen(
+                    onBack = { page = AppPage.LIBRARY }
+                )
+                AppPage.ERROR_REPORTS -> ErrorReportsScreen(
+                    viewModel = viewModel,
+                    onBack = { page = AppPage.LIBRARY }
+                )
             }
 
             SnackbarHost(
@@ -280,7 +287,9 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     sortMode = sortMode,
                     onSort = selectSort,
                     onClose = { settingsOpen = false },
-                    onOpenTrash = { settingsOpen = false; page = AppPage.TRASH }
+                    onOpenTrash = { settingsOpen = false; page = AppPage.TRASH },
+                    onOpenColorPreview = { settingsOpen = false; page = AppPage.COLOR_PREVIEW },
+                    onOpenErrorReports = { settingsOpen = false; page = AppPage.ERROR_REPORTS }
                 )
             }
         }
@@ -470,10 +479,11 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
     ) {
         Box(
             Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                .background(if (isCurrent) Color(0xFF27324A) else Gem),
+                .background(Brush.linearGradient(listOf(Color(0xFFFFF3C4), Color(0xFFD4AF37), Color(0xFFB76E79), Color(0xFFC0C5CE))))
+                .border(0.8.dp, Champagne, RoundedCornerShape(11.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.MusicNote, null, tint = if (isCurrent) Champagne else TextMuted, modifier = Modifier.size(23.dp))
+            Icon(Icons.Default.MusicNote, null, tint = Obsidian, modifier = Modifier.size(23.dp))
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -787,8 +797,8 @@ private fun PlayerScreen(
                     androidx.compose.foundation.Image(artworkBitmap, "غلاف المقطع", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(104.dp).clip(RoundedCornerShape(24.dp)).background(Gem).border(1.5.dp, Champagne, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(65.dp))
+                        Box(Modifier.size(104.dp).clip(RoundedCornerShape(24.dp)).background(Brush.radialGradient(listOf(Color(0xFFFFF3C4), Color(0xFFD4AF37), Color(0xFFB76E79), Color(0xFFC0C5CE)))).border(1.5.dp, Champagne, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.MusicNote, null, tint = Obsidian, modifier = Modifier.size(65.dp))
                         }
                         Spacer(Modifier.height(14.dp))
                         Text(current?.title ?: "نغم الأفضل", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -835,13 +845,13 @@ private fun PlayerScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp).drawBehind {
                     val y = size.height / 2f
                     drawLine(
-                        brush = Brush.horizontalGradient(listOf(Color(0xFF475569), Color(0xFFCBD5E1), Champagne, RoyalGold)),
+                        brush = Brush.horizontalGradient(listOf(Color(0xFFFFF3C4), Color(0xFFD4AF37), Color(0xFFB76E79), Color(0xFFC0C5CE), Color(0xFF8E95A0))),
                         start = Offset(0f, y), end = Offset(size.width, y),
-                        strokeWidth = 6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        strokeWidth = 8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
                     )
                 },
                 colors = SliderDefaults.colors(
-                    thumbColor = Champagne,
+                    thumbColor = Color(0xFFC0C5CE),
                     activeTrackColor = Color.Transparent,
                     inactiveTrackColor = Color.Transparent
                 )
@@ -869,6 +879,7 @@ private fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomPlayerAction(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "كتم الصوت", viewModel::toggleMute)
+                BottomPlayerAction(Icons.Default.DeleteOutline, "حذف المقطع", viewModel::deleteCurrentTrack)
                 BottomPlayerAction(Icons.Default.Settings, "الإعدادات", onSettings)
                 BottomPlayerAction(Icons.Default.Timer, "ضبط الوقت", { showTimeDrawer = !showTimeDrawer })
                 BottomPlayerAction(Icons.Default.Fullscreen, "ملء الشاشة") {
@@ -1034,7 +1045,9 @@ private fun SettingsSheet(
     sortMode: SortMode,
     onSort: (SortMode) -> Unit,
     onClose: () -> Unit,
-    onOpenTrash: () -> Unit
+    onOpenTrash: () -> Unit,
+    onOpenColorPreview: () -> Unit,
+    onOpenErrorReports: () -> Unit
 ) {
     val pitch by viewModel.pitchLevel.collectAsState()
     val speed by viewModel.speed.collectAsState()
@@ -1252,6 +1265,34 @@ private fun SettingsSheet(
                 Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("فتح إعدادات التطبيقات الافتراضية", fontSize = 11.sp)
+            }
+        }
+
+        SettingsSection("المظهر والألوان الفاخرة", Icons.Default.Palette) {
+            Text("معاينة لوحة الألوان المعدنية الملكية وتدرجات الزجاج والشرائط المتقزحة.", color = TextMuted, fontSize = 10.sp)
+            OutlinedButton(
+                onClick = onOpenColorPreview,
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)
+            ) {
+                Icon(Icons.Default.Palette, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("معاينة الثيم والألوان الفاخرة", fontSize = 11.sp)
+            }
+        }
+
+        SettingsSection("تقرير الأخطاء وسجل الأعطال", Icons.Default.BugReport) {
+            Text("استعراض سجل الأخطاء والانهيارات المسجلة مع خيارات النسخ والمشاركة والتصدير.", color = TextMuted, fontSize = 10.sp)
+            OutlinedButton(
+                onClick = onOpenErrorReports,
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne)
+            ) {
+                Icon(Icons.Default.BugReport, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("فتح سجل تقارير الأخطاء", fontSize = 11.sp)
             }
         }
 
@@ -1515,5 +1556,164 @@ private fun AudioVideoBottomNavigation(onVideo: () -> Unit, modifier: Modifier =
             Text("الفيديو", color = TextMuted, fontSize = 9.sp)
         }
     }
+}
+
+@Composable
+private fun ColorPreviewScreen(onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "عودة", tint = Champagne) }
+            Text("معاينة لوحة الألوان الملكية والزجاجية", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(16.dp))
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            SettingsSection("اللوحة المعدنية الملكية (Royal Metallic Palette)", Icons.Default.Palette) {
+                Text("تدرجات الذهب الغني (#D4AF37)، النحاس والذهب الوردي (#B76E79)، والفولاذ المصقول/الفضة (#C0C5CE / #8E95A0).", color = TextMuted, fontSize = 11.sp)
+                Box(
+                    Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFFD4AF37), Color(0xFFB76E79), Color(0xFFC0C5CE))))
+                ) {
+                    Box(Modifier.align(Alignment.Center)) {
+                        Text("تدرج الذهب والفضة والفولاذ المصقول", color = Obsidian, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ColorCard("ذهب غني", Color(0xFFD4AF37), Modifier.weight(1f))
+                    ColorCard("نحاس وردي", Color(0xFFB76E79), Modifier.weight(1f))
+                    ColorCard("فولاذ مصقول", Color(0xFFC0C5CE), Modifier.weight(1f))
+                }
+            }
+
+            SettingsSection("شريط التمرير المتدرج المتقزح (Iridescent Seekbar)", Icons.Default.LinearScale) {
+                Text("شريط عريض فاخر بتدرج قوس قزح (#7C3AED -> #A855F7 -> #EC4899 -> #3B82F6 -> #06B6D4) مع حلقة معدنية بارزة.", color = TextMuted, fontSize = 11.sp)
+                Box(
+                    Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF7C3AED), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF3B82F6), Color(0xFF06B6D4)))),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Box(
+                        Modifier.size(28.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(listOf(Color.White, Color(0xFFC0C5CE), Color(0xFF8E95A0))))
+                            .border(1.5.dp, Champagne, CircleShape)
+                    )
+                }
+            }
+
+            SettingsSection("أيقونات الموسيقى الزجاجية المتدرجة", Icons.Default.MusicNote) {
+                Text("أيقونات تتوسطها تدرجات دائرية أو خطية من الذهب والفضة مع تأثير زجاجي فاخر.", color = TextMuted, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0xFFFFD700), Color(0xFFD4AF37), Color(0xFFB76E79))))
+                            .border(1.dp, Champagne, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.MusicNote, null, tint = Obsidian, modifier = Modifier.size(28.dp))
+                    }
+                    Box(
+                        Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFFC0C5CE), Color(0xFF8E95A0), Color(0xFFD4AF37))))
+                            .border(1.dp, Champagne, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.HighQuality, null, tint = Obsidian, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorCard(title: String, color: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp)).background(CardDark).border(0.7.dp, Color(0xFF283247), RoundedCornerShape(10.dp)).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.size(32.dp).clip(CircleShape).background(color).border(1.dp, Champagne, CircleShape))
+        Spacer(Modifier.height(4.dp))
+        Text(title, color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var errorLogs by remember { mutableStateOf(getStoredErrorLogs(context)) }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "عودة", tint = Champagne) }
+            Column(Modifier.weight(1f)) {
+                Text("تقرير الأخطاء (سجل الأعطال)", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("${errorLogs.size} تقرير مسجل", color = TextMuted, fontSize = 10.sp)
+            }
+            if (errorLogs.isNotEmpty()) {
+                IconButton(onClick = {
+                    val allText = errorLogs.joinToString("\n\n---\n\n")
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Error Reports", allText))
+                    viewModel.showMessage("تم نسخ جميع التقارير")
+                }) { Icon(Icons.Default.ContentCopy, "نسخ الكل", tint = Champagne) }
+
+                IconButton(onClick = {
+                    val allText = errorLogs.joinToString("\n\n---\n\n")
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "NaghamBestHD Error Reports")
+                        putExtra(Intent.EXTRA_TEXT, allText)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(intent, "مشاركة تقارير الأخطاء")) }
+                }) { Icon(Icons.Default.Share, "مشاركة", tint = Champagne) }
+            }
+        }
+
+        if (errorLogs.isEmpty()) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Default.CheckCircle, null, tint = RoyalGold, modifier = Modifier.size(64.dp))
+                Spacer(Modifier.height(10.dp))
+                Text("لا توجد أخطاء مسجلة حتى الآن", color = Champagne, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("النظام يعمل بثبات ممتاز ولله الحمد", color = TextMuted, fontSize = 11.sp)
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                itemsIndexed(errorLogs) { index, log ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardDark)
+                            .border(0.7.dp, Color(0xFF283247), RoundedCornerShape(14.dp)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("خطأ #${errorLogs.size - index}", color = Danger, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Error Report", log))
+                                    viewModel.showMessage("تم نسخ التقرير")
+                                },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("نسخ", fontSize = 10.sp)
+                            }
+                        }
+                        Text(log, color = TextMain, fontSize = 11.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun getStoredErrorLogs(context: android.content.Context): List<String> {
+    val prefs = context.getSharedPreferences("nagham_errors", android.content.Context.MODE_PRIVATE)
+    val set = prefs.getStringSet("logs", emptySet()) ?: emptySet()
+    return set.toList().sorted().reversed()
 }
 

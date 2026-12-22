@@ -13,9 +13,9 @@
     <application
         android:name=".NaghamApplication"
         android:allowBackup="true"
-        android:icon="@drawable/ic_nagham"
+        android:icon="@drawable/ic_nagham_logo"
         android:label="نغم الأفضل"
-        android:roundIcon="@drawable/ic_nagham"
+        android:roundIcon="@drawable/ic_nagham_logo"
         android:supportsRtl="true"
         android:theme="@style/Theme.NaghamBest"
         android:usesCleartextTraffic="false">
