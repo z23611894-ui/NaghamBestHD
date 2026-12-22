@@ -546,6 +546,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearMessage() { _message.value = null }
+    fun showMessage(msg: String) { _message.value = msg }
 
     override fun onCleared() {
         val player = _controller.value
