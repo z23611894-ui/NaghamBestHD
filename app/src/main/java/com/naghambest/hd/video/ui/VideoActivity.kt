@@ -21,9 +21,18 @@ class VideoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(5, 7, 12)
-        window.navigationBarColor = android.graphics.Color.rgb(5, 7, 12)
-        viewModel = ViewModelProvider(this)[VideoViewModel::class.java]
+        runCatching {
+            window.statusBarColor = android.graphics.Color.rgb(5, 7, 12)
+            window.navigationBarColor = android.graphics.Color.rgb(5, 7, 12)
+            viewModel = ViewModelProvider(this)[VideoViewModel::class.java]
+
+            intent?.data?.let { uri ->
+                viewModel.playExternalVideo(uri)
+            }
+        }.onFailure {
+            // Safe fallback if initialization encounters any exception
+        }
+
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFFE3C27A), secondary = Color(0xFF98783A),
@@ -32,34 +41,38 @@ class VideoActivity : ComponentActivity() {
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) { _ ->
-                    val fullAccess = if (Build.VERSION.SDK_INT >= 33) {
-                        ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-                    } else {
-                        ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                    runCatching {
+                        val fullAccess = if (Build.VERSION.SDK_INT >= 33) {
+                            ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+                        } else {
+                            ContextCompat.checkSelfPermission(this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                        }
+                        if (fullAccess) viewModel.scanLibrary(force = true) else viewModel.reportMissingVideoPermission()
                     }
-                    if (fullAccess) viewModel.scanLibrary(force = true) else viewModel.reportMissingVideoPermission()
                 }
                 LaunchedEffect(Unit) {
-                    val hasFullVideoAccess = if (Build.VERSION.SDK_INT >= 33) {
-                        ContextCompat.checkSelfPermission(
-                            this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO
-                        ) == PackageManager.PERMISSION_GRANTED
-                    } else {
-                        ContextCompat.checkSelfPermission(
-                            this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE
-                        ) == PackageManager.PERMISSION_GRANTED
-                    }
-                    when {
-                        hasFullVideoAccess -> viewModel.scanLibrary()
-                        Build.VERSION.SDK_INT >= 34 -> permissionLauncher.launch(arrayOf(
-                            Manifest.permission.READ_MEDIA_VIDEO,
-                            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
-                        ))
-                        Build.VERSION.SDK_INT >= 33 -> permissionLauncher.launch(arrayOf(Manifest.permission.READ_MEDIA_VIDEO))
-                        ContextCompat.checkSelfPermission(
-                            this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE
-                        ) == PackageManager.PERMISSION_GRANTED -> viewModel.scanLibrary()
-                        else -> permissionLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+                    runCatching {
+                        val hasFullVideoAccess = if (Build.VERSION.SDK_INT >= 33) {
+                            ContextCompat.checkSelfPermission(
+                                this@VideoActivity, Manifest.permission.READ_MEDIA_VIDEO
+                            ) == PackageManager.PERMISSION_GRANTED
+                        } else {
+                            ContextCompat.checkSelfPermission(
+                                this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE
+                            ) == PackageManager.PERMISSION_GRANTED
+                        }
+                        when {
+                            hasFullVideoAccess -> viewModel.scanLibrary()
+                            Build.VERSION.SDK_INT >= 34 -> permissionLauncher.launch(arrayOf(
+                                Manifest.permission.READ_MEDIA_VIDEO,
+                                "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+                            ))
+                            Build.VERSION.SDK_INT >= 33 -> permissionLauncher.launch(arrayOf(Manifest.permission.READ_MEDIA_VIDEO))
+                            ContextCompat.checkSelfPermission(
+                                this@VideoActivity, Manifest.permission.READ_EXTERNAL_STORAGE
+                            ) == PackageManager.PERMISSION_GRANTED -> viewModel.scanLibrary()
+                            else -> permissionLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+                        }
                     }
                 }
                 VideoLibraryApp(viewModel = viewModel, onBackToMusic = { finish() })
@@ -68,7 +81,9 @@ class VideoActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        if (::viewModel.isInitialized) viewModel.onHostBackground()
+        runCatching {
+            if (::viewModel.isInitialized) viewModel.onHostBackground()
+        }
         super.onPause()
     }
 }
