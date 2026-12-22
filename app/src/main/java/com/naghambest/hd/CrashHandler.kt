@@ -10,16 +10,27 @@ import java.util.Locale
 object CrashHandler {
     private const val PREFS_NAME = "nagham_crash_logs"
     private const val KEY_LOGS = "error_logs_list"
+    private const val PREFS_SETTINGS = "nagham_prefs"
+    private const val KEY_ENABLED = "error_logging_enabled"
+
+    fun isEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+    }
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
 
     fun init(context: Context) {
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            saveCrash(context, throwable)
+            saveCrash(context, throwable, "FATAL_CRASH")
             defaultHandler?.uncaughtException(thread, throwable)
         }
     }
 
     fun logError(context: Context, tag: String, throwable: Throwable) {
+        if (!isEnabled(context)) return
         saveCrash(context, throwable, tag)
     }
 
@@ -31,7 +42,7 @@ object CrashHandler {
             val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             val entry = "[$time] [$tag] ${throwable.message ?: "Unknown"}\n$stack"
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val existing = prefs.getStringSet(KEY_LOGS, mutableSetOf()) ?: mutableSetOf()
+            val existing = prefs.getStringSet(KEY_LOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
             val updated = mutableSetOf<String>()
             updated.add(entry)
             var count = 1

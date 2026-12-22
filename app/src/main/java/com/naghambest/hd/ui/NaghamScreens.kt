@@ -1284,6 +1284,23 @@ private fun SettingsSheet(
 
         SettingsSection("تقرير الأخطاء وسجل الأعطال", Icons.Default.BugReport) {
             Text("استعراض سجل الأخطاء والانهيارات المسجلة مع خيارات النسخ والمشاركة والتصدير.", color = TextMuted, fontSize = 10.sp)
+            Spacer(Modifier.height(6.dp))
+            var errorLoggingEnabled by remember { mutableStateOf(CrashHandler.isEnabled(context)) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("تسجيل الأخطاء تلقائياً", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("عند الإيقاف يتوقف النظام عن تسجيل الأخطاء كلياً.", color = TextMuted, fontSize = 10.sp)
+                }
+                Switch(
+                    checked = errorLoggingEnabled,
+                    onCheckedChange = {
+                        errorLoggingEnabled = it
+                        CrashHandler.setEnabled(context, it)
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Obsidian, checkedTrackColor = Champagne)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onOpenErrorReports,
                 modifier = Modifier.fillMaxWidth(),
