@@ -197,7 +197,6 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
     }
 
     suspend fun trashAll() = dao.moveAllToTrash("محذوف من الإعدادات", System.currentTimeMillis())
-    suspend fun restore(uri: String) = dao.restore(uri)
     sealed interface DeleteResult {
         data object Deleted : DeleteResult
         data class NeedsConsent(val sender: IntentSender) : DeleteResult
