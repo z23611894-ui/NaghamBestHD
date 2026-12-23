@@ -10,6 +10,10 @@ class NaghamApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Install both handlers on the Application class actually declared in AndroidManifest.xml.
+        // CrashLogger records fatal video/UI exceptions, then delegates to CrashHandler.
         CrashHandler.init(this)
+        com.nagham.videoplayer.CrashLogger.install(this)
+        com.nagham.diagnostics.AppDiagnosticsRecorder.startMainThreadJankMonitor(this)
     }
 }

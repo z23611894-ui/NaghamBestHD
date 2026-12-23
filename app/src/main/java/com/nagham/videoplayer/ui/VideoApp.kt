@@ -267,6 +267,32 @@ fun VideoApp(viewModel: VideoViewModel) {
                         icon = { Icon(Icons.Default.DeleteSweep, null) }, label = { Text("السلة", fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
                     )
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = {
+                            val host = context.findActivity()
+                            val musicIntent = Intent(
+                                context,
+                                com.naghambest.hd.MainActivity::class.java
+                            ).addFlags(
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                            if (host != null) {
+                                host.startActivity(musicIntent)
+                                host.finish()
+                            } else {
+                                musicIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(musicIntent)
+                            }
+                        },
+                        icon = { Icon(Icons.Default.MusicNote, null) },
+                        label = { Text("الموسيقى", fontSize = 9.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Accent,
+                            selectedTextColor = Accent,
+                            indicatorColor = CardRaised
+                        )
+                    )
                 }
             }
         }

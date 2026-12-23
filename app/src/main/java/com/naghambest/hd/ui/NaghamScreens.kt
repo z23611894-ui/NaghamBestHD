@@ -1663,6 +1663,9 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
                 Text("تقرير الأخطاء (سجل الأعطال)", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text("${errorLogs.size} تقرير مسجل", color = TextMuted, fontSize = 10.sp)
             }
+            IconButton(onClick = { errorLogs = getStoredErrorLogs(context) }) {
+                Icon(Icons.Default.Refresh, "تحديث السجل", tint = Champagne)
+            }
             if (errorLogs.isNotEmpty()) {
                 IconButton(onClick = {
                     val allText = errorLogs.joinToString("\n\n---\n\n")
@@ -1688,7 +1691,7 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
                 Icon(Icons.Default.CheckCircle, null, tint = RoyalGold, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.height(10.dp))
                 Text("لا توجد أخطاء مسجلة حتى الآن", color = Champagne, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("النظام يعمل بثبات ممتاز ولله الحمد", color = TextMuted, fontSize = 11.sp)
+                Text("ستظهر هنا الأعطال التي يرصدها التطبيق ومشغل الفيديو.", color = TextMuted, fontSize = 11.sp)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -1724,8 +1727,32 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
 }
 
 private fun getStoredErrorLogs(context: android.content.Context): List<String> {
-    val prefs = context.getSharedPreferences("nagham_errors", android.content.Context.MODE_PRIVATE)
-    val set = prefs.getStringSet("logs", emptySet()) ?: emptySet()
-    return set.toList().sorted().reversed()
+    val allLogs = mutableListOf<String>()
+
+    // Keep legacy entries created by older app builds.
+    val legacyPrefs = context.getSharedPreferences("nagham_errors", android.content.Context.MODE_PRIVATE)
+    val legacySet = legacyPrefs.getStringSet("logs", emptySet()) ?: emptySet()
+    allLogs.addAll(legacySet)
+
+    // Read the crash store actually written by CrashHandler.
+    allLogs.addAll(CrashHandler.getLogs(context))
+
+    // Video playback errors are written by Media3/CrashLogger to app-private storage.
+    val videoLog = runCatching {
+        com.nagham.videoplayer.CrashLogger.read(context)
+    }.getOrDefault("")
+    if (videoLog.isNotBlank() && videoLog != "تعذر قراءة سجل الأخطاء") {
+        allLogs.add("سجل مشغل الفيديو:\n$videoLog")
+    }
+
+    // Include main-thread stalls and diagnostics collected by AppDiagnosticsRecorder.
+    val diagnostics = runCatching {
+        com.nagham.diagnostics.AppDiagnosticsRecorder.readLogs(context)
+    }.getOrDefault("")
+    if (diagnostics.isNotBlank()) {
+        allLogs.add("سجل تشخيص أداء التطبيق:\n$diagnostics")
+    }
+
+    return allLogs.filter { it.isNotBlank() }.distinct().asReversed()
 }
 
