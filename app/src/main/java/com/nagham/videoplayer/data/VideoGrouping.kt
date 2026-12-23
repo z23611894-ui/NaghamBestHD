@@ -48,9 +48,7 @@ object VideoGrouping {
             )
         }
         return grouped.map { (key, files) ->
-            val sorted = files.sortedWith(compareBy<VideoTrackEntity> { it.seasonNumber }
-                .thenBy { if (it.episodeNumber < 0) Int.MAX_VALUE else it.episodeNumber }
-                .thenByDescending { it.dateModifiedSec })
+            val sorted = files.sortedByDescending { it.dateModifiedSec }
             Folder(key, titles[key] ?: "مقاطع أخرى", sorted,
                 files.maxOfOrNull { it.dateModifiedSec } ?: 0L,
                 files.count { it.episodeNumber >= 0 })
@@ -65,6 +63,13 @@ object VideoGrouping {
             val season = m.groupValues[2].toIntOrNull() ?: return@forEach
             val episode = m.groupValues[3].toIntOrNull() ?: return@forEach
             if (title.length >= 2) return Triple(title, season, episode)
+        }
+        // Conservative support for split files such as Movie_01, Movie_part02 or Movie (03).
+        val numbered = Regex("(?i)^(.*?)[ ._-]+(?:part[ ._-]*)?\\(?([0-9]{1,2})\\)?$").matchEntire(name)
+        if (numbered != null) {
+            val title = cleanTitle(numbered.groupValues[1])
+            val episode = numbered.groupValues[2].toIntOrNull()
+            if (title.length >= 4 && episode != null) return Triple(title, 0, episode)
         }
         return null
     }

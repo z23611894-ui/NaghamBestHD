@@ -379,6 +379,18 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         try { items.forEach { runCatching { repository.copyToTree(it, treeUri); done++ }.onFailure { e -> CrashLogger.record(app, "COPY_TO_SD", e) } }; _message.value = "تم نسخ $done من ${items.size} إلى المجلد المختار" }
         finally { _busy.value = false }
     }
+    fun toggleFavorite(item: VideoTrackEntity) = viewModelScope.launch {
+        try {
+            repository.setFavorite(item.uri, !item.isFavorite)
+            _message.value = if (!item.isFavorite) "أضيف الفيديو إلى المفضلة" else "أزيل الفيديو من المفضلة"
+        } catch (e: Exception) { CrashLogger.record(app, "VIDEO_FAVORITE", e); _message.value = "تعذر تحديث المفضلة" }
+    }
+
+    fun renameVideo(item: VideoTrackEntity, newTitle: String) = viewModelScope.launch {
+        try { repository.renameVideo(item, newTitle); _message.value = "تم تعديل اسم الفيديو" }
+        catch (e: Exception) { CrashLogger.record(app, "RENAME_VIDEO", e); _message.value = "تعذر تعديل اسم الفيديو: ${e.localizedMessage ?: "تحقق من إذن الملف"}" }
+    }
+
     fun share(items: List<VideoTrackEntity>) {
         if (items.isEmpty()) return
         try {

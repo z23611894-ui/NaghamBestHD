@@ -20,6 +20,12 @@ interface VideoDao {
     @Query("SELECT * FROM video_items WHERE uri = :uri LIMIT 1")
     suspend fun byUri(uri: String): VideoTrackEntity?
 
+    @Query("UPDATE video_items SET isFavorite = :favorite WHERE uri = :uri")
+    suspend fun setFavorite(uri: String, favorite: Boolean)
+
+    @Query("UPDATE video_items SET title = :title WHERE uri = :uri")
+    suspend fun updateTitle(uri: String, title: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<VideoTrackEntity>)
 

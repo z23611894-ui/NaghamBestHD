@@ -181,9 +181,17 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     fun restore(uri: String) { viewModelScope.launch { repository.restore(uri) } }
 
     fun renameTrack(uri: String, newName: String) {
-        viewModelScope.launch {
-            repository.renameTrack(uri, newName)
-        }
+        val safeName = newName.trim()
+        if (safeName.isBlank()) return
+        viewModelScope.launch { repository.renameTrack(uri, safeName) }
+    }
+
+    fun toggleFavorite(track: AudioTrackEntity) = viewModelScope.launch {
+        val newValue = !track.isFavorite
+        repository.setFavorite(track.uri, newValue)
+        if (_currentTrack.value?.uri == track.uri) _currentTrack.value = _currentTrack.value?.copy(isFavorite = newValue)
+        if (_lastSavedTrack.value?.uri == track.uri) _lastSavedTrack.value = _lastSavedTrack.value?.copy(isFavorite = newValue)
+        _message.value = if (newValue) "أضيف إلى المفضلة" else "أزيل من المفضلة"
     }
 
     fun deleteCurrentTrack() {

@@ -20,6 +20,12 @@ interface AudioDao {
     @Query("SELECT * FROM audio_tracks WHERE uri = :uri LIMIT 1")
     suspend fun byUri(uri: String): AudioTrackEntity?
 
+    @Query("UPDATE audio_tracks SET isFavorite = :favorite WHERE uri = :uri")
+    suspend fun setFavorite(uri: String, favorite: Boolean)
+
+    @Query("SELECT COALESCE(MAX(trackNumber), 0) + 1 FROM audio_tracks")
+    suspend fun nextTrackNumber(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(track: AudioTrackEntity)
 

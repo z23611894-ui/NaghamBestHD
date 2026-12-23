@@ -62,5 +62,13 @@ object CrashLogger {
         File(context.filesDir, FILE_NAME).takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty()
     }.getOrDefault("تعذر قراءة سجل الأخطاء")
 
+    fun deleteLogEntry(context: Context, entry: String): Boolean = synchronized(this) {
+        val file = File(context.filesDir, FILE_NAME)
+        if (!file.exists()) return@synchronized false
+        val original = runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+        val updated = original.replaceFirst(entry.trim(), "")
+        if (updated == original) false else runCatching { file.writeText(updated, Charsets.UTF_8); true }.getOrDefault(false)
+    }
+
     fun clear(context: Context) { runCatching { File(context.filesDir, FILE_NAME).delete() } }
 }

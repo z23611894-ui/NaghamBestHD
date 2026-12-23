@@ -79,7 +79,8 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                     isTrashed = old?.isTrashed ?: false,
                     trashedAtMs = old?.trashedAtMs ?: 0L,
                     fileExtension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                        .takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }.orEmpty()
+                        .takeIf { it.matches(Regex("[a-z0-9]{2,6}")) }.orEmpty(),
+                    isFavorite = old?.isFavorite ?: false
                 )
                 if (item != old) batch += item
                 count++
@@ -122,6 +123,25 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
             }.onFailure { CrashLogger.record(context, "IMPORT_VIDEO", it) }
         }
         imported
+    }
+
+    suspend fun setFavorite(uri: String, favorite: Boolean) = withContext(Dispatchers.IO) {
+        dao.setFavorite(uri, favorite)
+    }
+
+    suspend fun renameVideo(item: VideoTrackEntity, requestedTitle: String) = withContext(Dispatchers.IO) {
+        val safeTitle = cleanName(requestedTitle)
+        require(safeTitle.isNotBlank()) { "اسم الفيديو فارغ" }
+        val displayName = safeTitle + extension(item)
+        val uri = Uri.parse(item.uri)
+        val changed = runCatching {
+            context.contentResolver.update(uri, ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+            }, null, null)
+        }.getOrDefault(0)
+        val renamed = changed > 0 || (DocumentFile.fromSingleUri(context, uri)?.renameTo(displayName) == true)
+        if (!renamed) throw IOException("لم يسمح مزود الملفات بتعديل اسم الفيديو")
+        dao.updateTitle(item.uri, safeTitle)
     }
 
     suspend fun updatePosition(uri: String, positionMs: Long) = withContext(Dispatchers.IO) {

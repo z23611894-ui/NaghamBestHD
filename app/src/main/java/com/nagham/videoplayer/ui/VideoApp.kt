@@ -7,6 +7,7 @@
 package com.nagham.videoplayer.ui
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -29,6 +30,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -67,6 +73,7 @@ import com.nagham.videoplayer.data.VideoTrackEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,7 +84,7 @@ private val CardRaised = Color(0xFF211B39)
 private val Accent = Color(0xFFB69CFF)
 private val AccentPink = Color(0xFFF178C8)
 private val SoftText = Color(0xFFF5F1FF)
-private val MutedText = Color(0xFFAAA3C0)
+private val MutedText = Color(0xFFE5E1EE)
 private val Warning = Color(0xFFFF8297)
 
 private val videoThumbCache = object : LruCache<String, Bitmap>(6 * 1024) {
@@ -101,6 +108,9 @@ fun VideoApp(viewModel: VideoViewModel) {
     var selectedFolderKey by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable { mutableStateOf("modified") }
+    var gridView by rememberSaveable { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<VideoTrackEntity?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var mediaListOpen by rememberSaveable { mutableStateOf(false) }
@@ -255,6 +265,12 @@ fun VideoApp(viewModel: VideoViewModel) {
             if (page != "player" && page != "logs") {
                 NavigationBar(containerColor = Color(0xFF100D1E), contentColor = SoftText) {
                     NavigationBarItem(
+                        selected = false, onClick = { if (lastVideo != null) { viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
+                        enabled = lastVideo != null,
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
+                    )
+                    NavigationBarItem(
                         selected = page == "videos", onClick = { page = "videos"; selectedFolderKey = null },
                         icon = { Icon(Icons.Default.VideoLibrary, null) }, label = { Text("الفيديوهات", fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
@@ -263,12 +279,6 @@ fun VideoApp(viewModel: VideoViewModel) {
                         selected = page == "folders", onClick = { page = "folders"; selectedFolderKey = null },
                         icon = { Icon(Icons.Default.FolderOpen, null) }, label = { Text("المجلدات", fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
-                    )
-                    NavigationBarItem(
-                        selected = false, onClick = { if (lastVideo != null) { viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
-                        icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
-                        enabled = lastVideo != null,
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
                     )
                     NavigationBarItem(
                         selected = page == "trash", onClick = { page = "trash"; selectedFolderKey = null },
@@ -331,7 +341,8 @@ fun VideoApp(viewModel: VideoViewModel) {
                                 list = selectedFolder.items.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) },
                                 state = folderVideoListState,
                                 onOpen = { viewModel.playVideo(it, selectedFolder.items); page = "player" },
-                                onActions = { pendingActions = listOf(it) }
+                                onActions = { pendingActions = listOf(it) },
+                                gridView = gridView
                             )
                         }
                     } else {
@@ -350,6 +361,9 @@ fun VideoApp(viewModel: VideoViewModel) {
                             Text("مكتبتك", color = SoftText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             Text("${filteredVideos.size} فيديو", color = MutedText, fontSize = 11.sp)
+                            IconButton(onClick = { gridView = !gridView }) {
+                                Icon(if (gridView) Icons.Default.ViewList else Icons.Default.GridView, if (gridView) "عرض القائمة" else "عرض شبكي", tint = Accent)
+                            }
                         }
                         if (filteredVideos.isEmpty()) EmptyState(
                             if (videos.isEmpty()) "مكتبة الفيديو فارغة" else "لا توجد نتائج",
@@ -358,7 +372,8 @@ fun VideoApp(viewModel: VideoViewModel) {
                             list = filteredVideos,
                             state = mainVideoListState,
                             onOpen = { viewModel.playVideo(it, filteredVideos); page = "player" },
-                            onActions = { pendingActions = listOf(it) }
+                            onActions = { pendingActions = listOf(it) },
+                            gridView = gridView
                         )
                     }
                 }
@@ -381,7 +396,8 @@ fun VideoApp(viewModel: VideoViewModel) {
             videos = videos,
             currentUri = currentVideo?.uri,
             onDismiss = { mediaListOpen = false },
-            onSelect = { selected -> viewModel.playVideo(selected, videos) }
+            onSelect = { selected -> viewModel.playVideo(selected, videos) },
+            onActions = { selected -> pendingActions = listOf(selected); mediaListOpen = false }
         )
     }
     pendingActions?.let { selected ->
@@ -391,7 +407,18 @@ fun VideoApp(viewModel: VideoViewModel) {
             onShare = { viewModel.share(selected); pendingActions = null },
             onCopyPhone = { viewModel.copyToPhone(selected); pendingActions = null },
             onCopySd = { pendingSdItems = selected; pendingActions = null; sdLauncher.launch(null) },
-            onTrash = { viewModel.moveToTrash(selected); pendingActions = null }
+            onTrash = { viewModel.moveToTrash(selected); pendingActions = null },
+            onFavorite = { selected.singleOrNull()?.let(viewModel::toggleFavorite); pendingActions = null },
+            onRename = { selected.singleOrNull()?.let { renameTarget = it; renameDraft = it.title }; pendingActions = null }
+        )
+    }
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("تعديل اسم الفيديو", color = Accent) },
+            text = { OutlinedTextField(value = renameDraft, onValueChange = { renameDraft = it }, singleLine = true, label = { Text("الاسم الجديد") }) },
+            confirmButton = { TextButton(onClick = { val value = renameDraft.trim(); if (value.isNotBlank()) viewModel.renameVideo(target, value); renameTarget = null }) { Text("حفظ", color = Accent) } },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("إلغاء", color = MutedText) } }
         )
     }
 }
@@ -401,15 +428,59 @@ private fun VideoList(
     list: List<VideoTrackEntity>,
     state: LazyListState,
     onOpen: (VideoTrackEntity) -> Unit,
-    onActions: (VideoTrackEntity) -> Unit
+    onActions: (VideoTrackEntity) -> Unit,
+    gridView: Boolean = false
 ) {
+    val diagnosticContext = LocalContext.current
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(state, list, gridView, gridState) {
+        var previousIndex = state.firstVisibleItemIndex
+        snapshotFlow { if (gridView) gridState.firstVisibleItemIndex else state.firstVisibleItemIndex }.collect { index ->
+            if (index != previousIndex) {
+                previousIndex = index
+                val item = list.getOrNull(index)
+                com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, item?.let { "تمرير الفيديو إلى ${it.title}" } ?: "تمرير قائمة الفيديو")
+            }
+        }
+    }
+    if (gridView) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(1),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 5.dp, bottom = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            gridItems(list, key = { it.uri }) { item ->
+                VideoGridCard(item, onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, "اختيار فيديو: ${item.title}"); onOpen(item) }, onActions = { onActions(item) })
+            }
+        }
+        return
+    }
     LazyColumn(
         state = state,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 5.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        items(list, key = { it.uri }) { item -> VideoFileCard(item, onClick = { onOpen(item) }, onActions = { onActions(item) }) }
+        items(list, key = { it.uri }) { item -> VideoFileCard(item, onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, "اختيار فيديو: ${item.title}"); onOpen(item) }, onActions = { onActions(item) }) }
+    }
+}
+
+@Composable
+private fun VideoGridCard(item: VideoTrackEntity, onClick: () -> Unit, onActions: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBg)
+        .border(1.dp, Color(0xFF30264B), RoundedCornerShape(16.dp)).combinedClickable(onClick = onClick, onLongClick = onActions).padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box {
+            VideoThumbnail(item.uri, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
+            IconButton(onClick = onActions, modifier = Modifier.align(Alignment.TopEnd).size(32.dp).background(Color(0xAA100D1D), CircleShape)) {
+                Icon(Icons.Default.MoreVert, "خيارات الفيديو", tint = Accent)
+            }
+        }
+        Text(item.title, color = SoftText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("${formatTime(item.durationMs)} · ${formatDate(item.dateModifiedSec)}", color = MutedText, fontSize = 8.sp, maxLines = 1)
     }
 }
 
@@ -534,16 +605,23 @@ private fun VideoActionsSheet(
     onShare: () -> Unit,
     onCopyPhone: () -> Unit,
     onCopySd: () -> Unit,
-    onTrash: () -> Unit
+    onTrash: () -> Unit,
+    onFavorite: () -> Unit,
+    onRename: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onClose, containerColor = CardBg, contentColor = SoftText) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("إجراءات الفيديو", color = Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text("العناصر المحددة: $count", color = MutedText, fontSize = 10.sp)
             ActionRow(Icons.Default.Share, "مشاركة", "إرسال الفيديو عبر التطبيقات", onShare)
-            ActionRow(Icons.Default.SaveAlt, "نسخ إلى الهاتف", "حفظ نسخة في مجلد الفيديو", onCopyPhone)
-            ActionRow(Icons.Default.SdStorage, "نسخ إلى بطاقة الذاكرة", "اختيار مجلد الوجهة", onCopySd)
-            ActionRow(Icons.Default.DeleteOutline, "نقل إلى سلة الفيديو", "يمكن استعادته لاحقاً", onTrash, danger = true)
+            if (count == 1) {
+                ActionRow(Icons.Default.Edit, "تعديل الاسم", "تغيير اسم ملف الفيديو", onRename)
+                ActionRow(Icons.Default.Favorite, "إضافة أو إزالة من المفضلة", "حفظ حالة المفضلة داخل قاعدة البيانات", onFavorite)
+            } else {
+                ActionRow(Icons.Default.SaveAlt, "نسخ إلى الهاتف", "حفظ نسخة في مجلد الفيديو", onCopyPhone)
+                ActionRow(Icons.Default.SdStorage, "نسخ إلى بطاقة الذاكرة", "اختيار مجلد الوجهة", onCopySd)
+            }
+            ActionRow(Icons.Default.DeleteOutline, "حذف إلى سلة الفيديو", "يمكن استعادته لاحقاً", onTrash, danger = true)
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -672,7 +750,8 @@ private fun VideoPlaylistSheet(
     videos: List<VideoTrackEntity>,
     currentUri: String?,
     onDismiss: () -> Unit,
-    onSelect: (VideoTrackEntity) -> Unit
+    onSelect: (VideoTrackEntity) -> Unit,
+    onActions: (VideoTrackEntity) -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -682,7 +761,10 @@ private fun VideoPlaylistSheet(
         dragHandle = { BottomSheetDefaults.DragHandle(color = Accent) }
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 15.dp).padding(bottom = 22.dp)) {
-            Text("قائمة الفيديوهات", color = Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("قائمة الفيديوهات", color = Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("إغلاق القائمة", color = SoftText, fontSize = 10.sp) }
+            }
             Text("${videos.size} مقطع · اختر للتشغيل دون مغادرة المشغل", color = MutedText, fontSize = 10.sp,
                 modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
             if (videos.isEmpty()) {
@@ -711,6 +793,9 @@ private fun VideoPlaylistSheet(
                                 Text(formatTime(video.durationMs), color = MutedText, fontSize = 9.sp)
                             }
                             if (active) Text("قيد التشغيل", color = AccentPink, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            IconButton(onClick = { onActions(video) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.MoreVert, "خيارات الملف", tint = Accent)
+                            }
                         }
                     }
                 }
@@ -735,12 +820,14 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onC
 private fun ErrorLogsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var log by remember { mutableStateOf(CrashLogger.read(context)) }
+    var entries by remember { mutableStateOf(videoDiagnosticEntries(log)) }
     var enabled by remember { mutableStateOf(CrashLogger.enabled(context)) }
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "رجوع", tint = Accent) }
             Text("سجل الأخطاء", color = SoftText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = { log = CrashLogger.read(context) }) { Icon(Icons.Default.Refresh, "تحديث", tint = Accent) }
+            IconButton(onClick = { val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; cb.setPrimaryClip(android.content.ClipData.newPlainText("Video logs", entries.joinToString("\n\n---\n\n"))) }) { Icon(Icons.Default.ContentCopy, "نسخ جميع السجلات", tint = Accent) }
+            IconButton(onClick = { log = CrashLogger.read(context); entries = videoDiagnosticEntries(log) }) { Icon(Icons.Default.Refresh, "تحديث", tint = Accent) }
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardBg).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -752,17 +839,41 @@ private fun ErrorLogsScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
-                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, log) }
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, entries.joinToString("\n\n---\n\n")) }
                 context.startActivity(Intent.createChooser(send, "مشاركة سجل الأخطاء"))
             }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)) { Icon(Icons.Default.Share, null); Text("مشاركة") }
-            OutlinedButton(onClick = { CrashLogger.clear(context); log = "" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Warning)) { Icon(Icons.Default.DeleteOutline, null); Text("مسح السجل") }
+            OutlinedButton(onClick = { CrashLogger.clear(context); log = ""; entries = emptyList() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Warning)) { Icon(Icons.Default.DeleteOutline, null); Text("مسح السجل") }
         }
         Spacer(Modifier.height(9.dp))
         Text("آخر السجل المحفوظ محلياً", color = MutedText, fontSize = 10.sp)
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color(0xFF0C0A16)).padding(10.dp)) {
-            Text(log.ifBlank { "لا توجد أخطاء محفوظة." }, color = Color(0xFFD7D0E8), fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.verticalScroll(rememberScrollState()))
+        if (entries.isEmpty()) { Text("لا توجد أخطاء محفوظة.", color = SoftText) } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(entries) { entry ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF0C0A16)).padding(10.dp)) {
+                    Text(entry.lineSequence().firstOrNull().orEmpty(), color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(entry, color = SoftText, fontSize = 9.sp, lineHeight = 13.sp, maxLines = 100, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        IconButton(onClick = { val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; cb.setPrimaryClip(android.content.ClipData.newPlainText("Video log", entry)) }) { Icon(Icons.Default.ContentCopy, "نسخ السجل", tint = Accent) }
+                        IconButton(onClick = { if (CrashLogger.deleteLogEntry(context, entry)) entries = entries.filterNot { it == entry } }) { Icon(Icons.Default.DeleteOutline, "حذف السجل", tint = Warning) }
+                    }
+                }
+            }
         }
     }
+}
+
+private fun videoDiagnosticEntries(raw: String): List<String> {
+    val result = mutableListOf<String>()
+    val current = StringBuilder()
+    raw.lineSequence().forEach { line ->
+        if (line.startsWith("[") && line.contains("] [")) {
+            if (current.isNotEmpty()) result.add(current.toString().trim())
+            current.setLength(0)
+        }
+        if (current.isNotEmpty()) current.append('\n')
+        current.append(line)
+    }
+    if (current.isNotEmpty()) result.add(current.toString().trim())
+    return result.filter { it.isNotBlank() }
 }
 
 @Composable
@@ -784,6 +895,7 @@ private fun VideoPlayerScreen(
     val message by viewModel.message.collectAsState()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
@@ -866,7 +978,8 @@ private fun VideoPlayerScreen(
                     IconButton(onClick = { locked = true; controlsVisible = false }) { Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink) }
                 }
                 Spacer(Modifier.weight(1f))
-                Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = if (isLandscape) 3.dp else 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 7.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(formatTime(position), color = SoftText, fontSize = 10.sp)
                         Text(formatTime(duration), color = SoftText, fontSize = 10.sp)
@@ -912,16 +1025,6 @@ private fun VideoPlayerScreen(
                 }
             }
         }
-        if (!locked && controlsVisible) {
-            IconButton(
-                onClick = { viewModel.nextVideo(); controlsVisible = true },
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 9.dp).size(46.dp)
-                    .clip(CircleShape).background(Color(0xCC151126))
-                    .border(1.dp, Accent.copy(alpha = 0.85f), CircleShape)
-            ) {
-                Icon(Icons.Default.KeyboardArrowDown, "الفيديو التالي", tint = Accent, modifier = Modifier.size(30.dp))
-            }
-        }
         if (!message.isNullOrBlank()) {
             Text(message!!, color = SoftText, fontSize = 10.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 50.dp, start = 18.dp, end = 18.dp)
@@ -938,7 +1041,11 @@ private fun PlayerControl(
     large: Boolean = false,
     onClick: () -> Unit
 ) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp)) {
+    val context = LocalContext.current
+    TextButton(onClick = {
+        com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "زر مشغل الفيديو: $label")
+        onClick()
+    }, contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, null, tint = if (active) AccentPink else SoftText, modifier = Modifier.size(if (large) 36.dp else 23.dp))
             Text(label, color = if (active) AccentPink else MutedText, fontSize = 8.sp)

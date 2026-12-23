@@ -66,6 +66,7 @@ import com.naghambest.hd.data.AudioTrackEntity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -78,7 +79,7 @@ private val Champagne = Color(0xFFF5DEB3)
 private val RoyalGold = Color(0xFFD4AF37)
 private val DeepGold = Color(0xFF997324)
 private val TextMain = Color(0xFFF1F5F9)
-private val TextMuted = Color(0xFF94A3B8)
+private val TextMuted = Color(0xFFE8EDF5)
 private val Gem = Color(0xFF141A28)
 private val GemActive = Color(0xFF26324D)
 private val Danger = Color(0xFFFB7185)
@@ -154,6 +155,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var playlistOpen by rememberSaveable { mutableStateOf(false) }
+    var showFavorites by rememberSaveable { mutableStateOf(false) }
+    var miniPlayerCollapsed by rememberSaveable { mutableStateOf(false) }
     val libraryListState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable {
@@ -169,7 +172,12 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             delay(160L)
             val query = search.trim()
             value = withContext(Dispatchers.Default) {
-                playbackQueue.filter { it.title.contains(query, ignoreCase = true) }
+                val normalizedQuery = query.map { ch -> when (ch.code) { in 1632..1641 -> (ch.code - 1584).toChar(); in 1776..1785 -> (ch.code - 1728).toChar(); else -> ch } }.joinToString("")
+                val numericId = normalizedQuery.toIntOrNull()
+                playbackQueue.filter { track ->
+                    if (numericId != null) track.trackNumber == numericId
+                    else track.title.contains(query, ignoreCase = true)
+                }
             }
         }
     }
@@ -211,8 +219,15 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             when (page) {
                 AppPage.LIBRARY -> LibraryScreen(
                     listState = libraryListState,
-                    tracks = libraryTracks,
+                    tracks = if (showFavorites) libraryTracks.filter { it.isFavorite } else libraryTracks,
                     allCount = tracks.size,
+                    showFavorites = showFavorites,
+                    onToggleFavorites = { showFavorites = !showFavorites },
+                    onFavorite = viewModel::toggleFavorite,
+                    onRename = viewModel::renameTrack,
+                    showMiniPlayer = !miniPlayerCollapsed,
+                    onHideMiniPlayer = { miniPlayerCollapsed = true },
+                    onShowMiniPlayer = { miniPlayerCollapsed = false },
                     current = current,
                     lastSavedTrack = lastSavedTrack,
                     sortMode = sortMode,
@@ -309,7 +324,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 tracks = playbackQueue,
                 currentUri = current?.uri,
                 onDismiss = { playlistOpen = false },
-                onSelect = { selected -> viewModel.playTrack(selected, playbackQueue) }
+                onSelect = { selected -> viewModel.playTrack(selected, playbackQueue) },
+                onFavorite = viewModel::toggleFavorite,
+                onRename = viewModel::renameTrack,
+                onDelete = viewModel::trashTrack
             )
         }
     }
@@ -320,8 +338,14 @@ private fun AudioPlaylistSheet(
     tracks: List<AudioTrackEntity>,
     currentUri: String?,
     onDismiss: () -> Unit,
-    onSelect: (AudioTrackEntity) -> Unit
+    onSelect: (AudioTrackEntity) -> Unit,
+    onFavorite: (AudioTrackEntity) -> Unit,
+    onRename: (String, String) -> Unit,
+    onDelete: (AudioTrackEntity) -> Unit
 ) {
+    var renameTrack by remember { mutableStateOf<AudioTrackEntity?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+    val context = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -334,6 +358,7 @@ private fun AudioPlaylistSheet(
                 Text("قائمة المقاطع الصوتية", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f))
                 Text("${tracks.size} ملف", color = TextMuted, fontSize = 10.sp)
+                TextButton(onClick = onDismiss) { Text("إغلاق القائمة", color = Champagne, fontSize = 10.sp) }
             }
             if (tracks.isEmpty()) {
                 Text("لا توجد ملفات صوتية في المكتبة.", color = TextMuted, modifier = Modifier.padding(vertical = 24.dp))
@@ -345,26 +370,54 @@ private fun AudioPlaylistSheet(
                 ) {
                     itemsIndexed(tracks, key = { _, track -> track.uri }) { index, track ->
                         val active = track.uri == currentUri
+                        var menuOpen by remember(track.uri) { mutableStateOf(false) }
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
                                 .background(if (active) GemActive else Gem)
                                 .border(1.dp, if (active) DeepGold else Color.Transparent, RoundedCornerShape(13.dp))
-                                .clickable { onSelect(track) }.padding(horizontal = 11.dp, vertical = 10.dp),
+                                .clickable { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "اختيار من قائمة الصوت: ${track.title}"); onSelect(track) }.padding(horizontal = 11.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(if (active) Icons.Default.Equalizer else Icons.Default.MusicNote, null,
                                 tint = if (active) Champagne else TextMuted, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(9.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("${index + 1}. ${track.title}", color = TextMain, fontSize = 11.sp,
+                                Text("ملف صوتي رقم ${track.trackNumber} · ${track.title}", color = TextMain, fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(formatTime(track.durationMs), color = TextMuted, fontSize = 9.sp)
                             }
                             if (active) Text("قيد التشغيل", color = Champagne, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Box {
+                                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.MoreVert, "خيارات الملف", tint = Champagne)
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(text = { Text("مشاركة") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = {
+                                        menuOpen = false
+                                        runCatching {
+                                            val share = Intent(Intent.ACTION_SEND).apply { type = "audio/*"; putExtra(Intent.EXTRA_STREAM, Uri.parse(track.uri)); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                                            context.startActivity(Intent.createChooser(share, "مشاركة الملف الصوتي"))
+                                        }
+                                    })
+                                    DropdownMenuItem(text = { Text("تعديل الاسم") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menuOpen = false; renameTrack = track; renameValue = track.title })
+                                    DropdownMenuItem(text = { Text(if (track.isFavorite) "إزالة من المفضلة" else "إضافة إلى المفضلة") },
+                                        leadingIcon = { Icon(if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null) }, onClick = { menuOpen = false; onFavorite(track) })
+                                    DropdownMenuItem(text = { Text("حذف", color = Danger) }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = Danger) }, onClick = { menuOpen = false; onDelete(track) })
+                                }
+                            }
                         }
                     }
                 }
+            }
+            renameTrack?.let { target ->
+                AlertDialog(
+                    onDismissRequest = { renameTrack = null },
+                    title = { Text("تعديل اسم الملف", color = Champagne) },
+                    text = { OutlinedTextField(value = renameValue, onValueChange = { renameValue = it }, singleLine = true, label = { Text("الاسم الجديد") }) },
+                    confirmButton = { TextButton(onClick = { val value = renameValue.trim(); if (value.isNotBlank()) onRename(target.uri, value); renameTrack = null }) { Text("حفظ", color = Champagne) } },
+                    dismissButton = { TextButton(onClick = { renameTrack = null }) { Text("إلغاء", color = TextMuted) } }
+                )
             }
         }
     }
@@ -375,6 +428,13 @@ private fun LibraryScreen(
     listState: LazyListState,
     tracks: List<AudioTrackEntity>,
     allCount: Int,
+    showFavorites: Boolean,
+    onToggleFavorites: () -> Unit,
+    onFavorite: (AudioTrackEntity) -> Unit,
+    onRename: (String, String) -> Unit,
+    showMiniPlayer: Boolean,
+    onHideMiniPlayer: () -> Unit,
+    onShowMiniPlayer: () -> Unit,
     current: AudioTrackEntity?,
     lastSavedTrack: AudioTrackEntity? = null,
     sortMode: SortMode,
@@ -394,6 +454,17 @@ private fun LibraryScreen(
     onOpenPlayer: () -> Unit,
     onVideo: () -> Unit
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(listState, tracks) {
+        var previousIndex = listState.firstVisibleItemIndex
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+            if (index != previousIndex) {
+                previousIndex = index
+                val item = tracks.getOrNull(index)
+                com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, item?.let { "تمرير الموسيقى إلى ${it.trackNumber}: ${it.title}" } ?: "تمرير قائمة الموسيقى")
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
@@ -406,9 +477,14 @@ private fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("قائمة الموسيقى", color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(if (showFavorites) "قائمة المفضلة" else "قائمة الموسيقى", color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text("${tracks.size} / $allCount", color = TextMuted, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = onToggleFavorites, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)) {
+                    Icon(if (showFavorites) Icons.Default.LibraryMusic else Icons.Default.Favorite, null, tint = Champagne, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (showFavorites) "المكتبة" else "المفضلة", color = Champagne, fontSize = 10.sp)
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
                 if (tracks.isEmpty()) {
@@ -425,8 +501,10 @@ private fun LibraryScreen(
                             AudioRow(
                                 track = item,
                                 isCurrent = item.uri == current?.uri,
-                                onClick = { onTrackClick(item) },
-                                onDelete = { onDelete(item) }
+                                onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "اختيار ملف صوتي رقم ${item.trackNumber}: ${item.title}"); onTrackClick(item) },
+                                onDelete = { onDelete(item) },
+                                onFavorite = { onFavorite(item) },
+                                onRename = { name -> onRename(item.uri, name) }
                             )
                         }
                     }
@@ -440,9 +518,31 @@ private fun LibraryScreen(
         }
         AudioVideoBottomNavigation(onVideo = onVideo, modifier = Modifier.align(Alignment.BottomCenter))
         val resumeTrack = current ?: lastSavedTrack
-            if (resumeTrack != null) {
-                ResumeCard(resumeTrack, onResume, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 78.dp))
-        }
+            if (resumeTrack != null && showMiniPlayer) {
+                ResumeCard(
+                    resumeTrack, onResume,
+                    Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                        .padding(start = 12.dp, bottom = 78.dp)
+                        .pointerInput(resumeTrack.uri) {
+                            var drag = 0f
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, amount -> change.consume(); drag += amount },
+                                onDragEnd = {
+                                    if (drag < -32.dp.toPx()) onOpenPlayer()
+                                    else if (drag > 32.dp.toPx()) onHideMiniPlayer()
+                                    drag = 0f
+                                }
+                            )
+                        }
+                )
+            } else if (resumeTrack != null) {
+                IconButton(onClick = onShowMiniPlayer, modifier = Modifier.align(Alignment.BottomStart)
+                    .navigationBarsPadding().padding(start = 12.dp, bottom = 78.dp).size(48.dp)
+                    .clip(CircleShape).background(Color(0xFF1F2418))
+                    .border(1.5.dp, Color(0xFFD1D5DB), CircleShape)) {
+                    Icon(Icons.Default.History, "إظهار شريط المقطع الحالي", tint = Color(0xFFFEF3C7), modifier = Modifier.size(27.dp))
+                }
+            }
     }
 }
 
@@ -503,11 +603,15 @@ private fun SortBar(sortMode: SortMode, onSort: (SortMode) -> Unit) {
 
 @Composable
 private fun SearchField(value: String, onValue: (String) -> Unit) {
+    val searchContext = LocalContext.current
     OutlinedTextField(
         value = value,
-        onValueChange = onValue,
+        onValueChange = { query ->
+            com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(searchContext, "بحث الموسيقى: $query")
+            onValue(query)
+        },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp).heightIn(min = 48.dp),
-        placeholder = { Text("ابحث عن مقطع صوتي...", color = TextMuted, fontSize = 13.sp) },
+        placeholder = { Text("ابحث بالاسم أو رقم الملف الصوتي...", color = TextMuted, fontSize = 13.sp) },
         leadingIcon = { Icon(Icons.Default.Search, null, tint = Champagne) },
         trailingIcon = if (value.isNotEmpty()) ({ IconButton(onClick = { onValue("") }) { Icon(Icons.Default.Close, "مسح", tint = TextMuted) } }) else null,
         singleLine = true,
@@ -543,7 +647,7 @@ private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector
 }
 
 @Composable
-private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit, onRename: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
@@ -561,6 +665,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("ملف صوتي رقم ${track.trackNumber}", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
             Text(track.title, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(color = if (track.lastPositionMs > 500L) Color(0xFF26324D) else Color(0xFF182231), shape = RoundedCornerShape(6.dp)) {
@@ -609,6 +714,11 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                     }
                 )
                 DropdownMenuItem(
+                    text = { Text(if (track.isFavorite) "إزالة من المفضلة" else "إضافة إلى المفضلة") },
+                    leadingIcon = { Icon(if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = Champagne) },
+                    onClick = { menuOpen = false; onFavorite() }
+                )
+                DropdownMenuItem(
                     text = { Text("حذف", color = Danger) },
                     leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = Danger) },
                     onClick = {
@@ -631,7 +741,11 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { renameOpen = false }) {
+                    TextButton(onClick = {
+                        val safeName = newName.trim()
+                        if (safeName.isNotBlank()) onRename(safeName)
+                        renameOpen = false
+                    }) {
                         Text("حفظ", color = Champagne)
                     }
                 },
@@ -651,8 +765,7 @@ private fun rememberCappedNaghamFlingBehavior(): FlingBehavior {
     return remember(platformFling) {
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-                val limitedVelocity = initialVelocity.coerceIn(-2_400f, 2_400f)
-                return with(platformFling) { performFling(limitedVelocity) }
+                return with(platformFling) { performFling(initialVelocity) }
             }
         }
     }
@@ -736,7 +849,7 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
 private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(58.dp),
+        modifier = modifier.width(196.dp).height(48.dp),
         color = Color(0xFF1F2418),
         shape = RoundedCornerShape(29.dp),
         border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFD1D5DB))
@@ -750,7 +863,15 @@ private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: M
                 )
             )
         ) {
-            Icon(Icons.Default.History, null, tint = Color(0xFFFEF3C7), modifier = Modifier.size(30.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.MusicNote, null, tint = Color(0xFFFEF3C7), modifier = Modifier.size(21.dp))
+                Spacer(Modifier.width(7.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("المقطع الحالي / آخر استماع", color = Color(0xFFE9D9A8), fontSize = 8.sp, maxLines = 1)
+                }
+                Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
@@ -1049,7 +1170,11 @@ private fun PlayerControl(label: String, icon: androidx.compose.ui.graphics.vect
 
 @Composable
 private fun BottomPlayerAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 3.dp)) {
+    val context = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+        com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "زر مشغل الموسيقى: $label")
+        onClick()
+    }.padding(horizontal = 4.dp, vertical = 3.dp)) {
         Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Gem), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Champagne, modifier = Modifier.size(18.dp))
         }
@@ -1164,6 +1289,16 @@ private fun SettingsSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF451D2A), contentColor = Color(0xFFFFC6CF), disabledContainerColor = Gem),
                     shape = RoundedCornerShape(11.dp)
                 ) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("نقل إلى السلة", fontSize = 11.sp) }
+            }
+            OutlinedButton(
+                onClick = { current?.let(viewModel::toggleFavorite) },
+                enabled = current != null, modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne, disabledContentColor = TextMuted)
+            ) {
+                Icon(if (current?.isFavorite == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (current?.isFavorite == true) "إزالة من المفضلة" else "إضافة إلى المفضلة", fontSize = 11.sp)
             }
         }
 
@@ -1796,12 +1931,29 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
                                 Text("نسخ", fontSize = 10.sp)
                             }
                         }
-                        Text(log, color = TextMain, fontSize = 11.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(when { log.contains("MAIN_THREAD_JANK") -> "تهنيج الخيط الرئيسي"; log.contains("MEDIA3") || log.contains("VIDEO") -> "سجل مشغل الفيديو"; else -> "سجل التطبيق" }, color = Champagne, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = {
+                                if (deleteStoredErrorLog(context, log)) { errorLogs = errorLogs.filterNot { it == log }; viewModel.showMessage("تم حذف السجل المحدد") }
+                            }) { Icon(Icons.Default.DeleteOutline, "حذف السجل", tint = Danger) }
+                        }
+                        Text(log, color = TextMain, fontSize = 11.sp, maxLines = 100, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
     }
+}
+
+private fun deleteStoredErrorLog(context: android.content.Context, entry: String): Boolean {
+    var removed = false
+    val legacy = context.getSharedPreferences("nagham_errors", android.content.Context.MODE_PRIVATE)
+    val legacySet = legacy.getStringSet("logs", emptySet())?.toMutableSet() ?: mutableSetOf()
+    if (legacySet.remove(entry)) { legacy.edit().putStringSet("logs", legacySet).apply(); removed = true }
+    if (CrashHandler.deleteLog(context, entry)) removed = true
+    if (com.nagham.videoplayer.CrashLogger.deleteLogEntry(context, entry)) removed = true
+    if (com.nagham.diagnostics.AppDiagnosticsRecorder.deleteLogEntry(context, entry)) removed = true
+    return removed
 }
 
 private fun getStoredErrorLogs(context: android.content.Context): List<String> {
@@ -1820,7 +1972,9 @@ private fun getStoredErrorLogs(context: android.content.Context): List<String> {
         com.nagham.videoplayer.CrashLogger.read(context)
     }.getOrDefault("")
     if (videoLog.isNotBlank() && videoLog != "تعذر قراءة سجل الأخطاء") {
-        allLogs.add("سجل مشغل الفيديو:\n$videoLog")
+        val videoEntries = Regex("(?=\\n\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\])").split(videoLog)
+            .map { it.trim() }.filter { it.isNotBlank() }
+        allLogs.addAll(videoEntries)
     }
 
     // Include main-thread stalls and diagnostics collected by AppDiagnosticsRecorder.
@@ -1828,7 +1982,9 @@ private fun getStoredErrorLogs(context: android.content.Context): List<String> {
         com.nagham.diagnostics.AppDiagnosticsRecorder.readLogs(context)
     }.getOrDefault("")
     if (diagnostics.isNotBlank()) {
-        allLogs.add("سجل تشخيص أداء التطبيق:\n$diagnostics")
+        val diagnosticEntries = Regex("(?=\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\])").split(diagnostics)
+            .map { it.trim() }.filter { it.isNotBlank() }
+        allLogs.addAll(diagnosticEntries)
     }
 
     return allLogs.filter { it.isNotBlank() }.distinct().asReversed()

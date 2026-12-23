@@ -1,0 +1,23 @@
+Nagham source update applied
+Reference commit (informational only): 22716f5e87723207ceedc2941dfaa83b3047ffdf
+Timestamp: 20261223_233932
+Changed files:
+- app/src/main/java/com/naghambest/hd/data/AudioDao.kt
+- app/src/main/java/com/naghambest/hd/data/NaghamDatabase.kt
+- app/src/main/java/com/naghambest/hd/data/AudioTrackEntity.kt
+- app/src/main/java/com/naghambest/hd/data/AudioRepository.kt
+- app/src/main/java/com/naghambest/hd/ui/NaghamScreens.kt
+- app/src/main/java/com/naghambest/hd/NaghamViewModel.kt
+- app/src/main/java/com/naghambest/hd/CrashHandler.kt
+- app/src/main/java/com/nagham/diagnostics/AppDiagnosticsRecorder.kt
+- app/src/main/AndroidManifest.xml
+- app/src/main/java/com/nagham/videoplayer/CrashLogger.kt
+- app/src/main/java/com/nagham/videoplayer/data/VideoDao.kt
+- app/src/main/java/com/nagham/videoplayer/data/VideoDatabase.kt
+- app/src/main/java/com/nagham/videoplayer/data/VideoTrackEntity.kt
+- app/src/main/java/com/nagham/videoplayer/data/VideoGrouping.kt
+- app/src/main/java/com/nagham/videoplayer/data/VideoRepository.kt
+- app/src/main/java/com/nagham/videoplayer/ui/VideoApp.kt
+- app/src/main/java/com/nagham/videoplayer/VideoViewModel.kt
+New/updated support files: app/src/main/res/drawable/ic_nagham_launcher.xml
+Backup: .git/nagham_repair_backup/20261223_233932

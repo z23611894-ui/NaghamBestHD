@@ -3,94 +3,128 @@ package com.nagham.diagnostics
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.nagham.videoplayer.CrashLogger
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** Main-thread stall monitor with asynchronous, rate-limited disk logging. */
+/** Samples the live main-thread stack from a watchdog thread; it does not infer a cause from elapsed time alone. */
 object AppDiagnosticsRecorder {
     private const val LOG_FILE_NAME = "diagnostics_log.txt"
-    private const val EXPECTED_INTERVAL_MS = 50L
-    private const val MIN_JANK_LOG_INTERVAL_MS = 1_000L
+    private const val POLL_MS = 90L
+    private const val LOG_RATE_LIMIT_MS = 1_200L
+    private const val MAX_LOG_BYTES = 1_048_576L
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainThread = Looper.getMainLooper().thread
+    private val watchdog = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "Nagham-Jank-Watchdog").apply { isDaemon = true }
+    }
     private val writer = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Nagham-Diagnostics-IO").apply { isDaemon = true }
     }
+    private val probeQueued = AtomicBoolean(false)
     private val lastJankLogAtMs = AtomicLong(0L)
+    private val fileLock = Any()
 
-    @Volatile private var lastTickNs = System.nanoTime()
-    @Volatile private var monitoring = false
-    private var monitorRunnable: Runnable? = null
+    @Volatile private var appContext: Context? = null
+    @Volatile private var running = false
+    @Volatile private var lastMainResponseAtMs = SystemClock.uptimeMillis()
+    @Volatile private var lastUserAction = "لا يوجد تفاعل مسجل"
+    @Volatile private var lastUserActionAtMs = 0L
+    private var monitorTask: ScheduledFuture<*>? = null
+
+    fun recordUserAction(context: Context, action: String) {
+        appContext = context.applicationContext
+        lastUserAction = action.take(240)
+        lastUserActionAtMs = SystemClock.uptimeMillis()
+    }
 
     fun recordEvent(context: Context, category: String, message: String, throwable: Throwable? = null) {
-        val appContext = context.applicationContext
-        val detail = if (throwable != null) {
-            message + "\n" + throwable.stackTraceToString()
-        } else {
-            message
-        }
+        val app = context.applicationContext
+        val detail = if (throwable != null) message + "\n" + throwable.stackTraceToString() else message
         runCatching {
             writer.execute {
-                runCatching {
-                    val timestamp = SimpleDateFormat(
-                        "yyyy-MM-dd HH:mm:ss.SSS", Locale.US
-                    ).format(Date())
-                    val line = "[$timestamp] [$category] $detail\n"
-                    getLogFile(appContext).appendText(line, Charsets.UTF_8)
-
-                    if (throwable != null) {
-                        CrashLogger.record(appContext, category, throwable)
-                    } else {
-                        CrashLogger.recordMessage(appContext, category, message)
+                val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                val entry = "[$timestamp] [$category] $detail\n"
+                synchronized(fileLock) {
+                    runCatching {
+                        val file = getLogFile(app)
+                        if (file.exists() && file.length() > MAX_LOG_BYTES) {
+                            val tail = file.readLines(Charsets.UTF_8).takeLast(2_000).joinToString("\n")
+                            file.writeText(tail + "\n", Charsets.UTF_8)
+                        }
+                        file.appendText(entry, Charsets.UTF_8)
                     }
                 }
+                if (throwable != null) CrashLogger.record(app, category, throwable)
+                else CrashLogger.recordMessage(app, category, message)
             }
         }
     }
 
     @Synchronized
     fun startMainThreadJankMonitor(context: Context, thresholdMs: Long = 120L) {
-        if (monitoring) return
-        monitoring = true
-        lastTickNs = System.nanoTime()
-        val appContext = context.applicationContext
-
-        val runnable = object : Runnable {
-            override fun run() {
-                if (!monitoring) return
-                val nowNs = System.nanoTime()
-                val elapsedMs = (nowNs - lastTickNs) / 1_000_000L
-                if (elapsedMs > EXPECTED_INTERVAL_MS + thresholdMs) {
-                    val nowMs = System.currentTimeMillis()
-                    val previous = lastJankLogAtMs.get()
-                    if (nowMs - previous >= MIN_JANK_LOG_INTERVAL_MS &&
-                        lastJankLogAtMs.compareAndSet(previous, nowMs)
-                    ) {
-                        recordEvent(
-                            appContext,
-                            "MAIN_THREAD_JANK",
-                            "تأخير في الخيط الرئيسي: ${elapsedMs}ms"
-                        )
-                    }
+        if (running) return
+        appContext = context.applicationContext
+        running = true
+        lastMainResponseAtMs = SystemClock.uptimeMillis()
+        monitorTask = watchdog.scheduleAtFixedRate({
+            if (!running) return@scheduleAtFixedRate
+            if (probeQueued.compareAndSet(false, true)) {
+                mainHandler.post {
+                    lastMainResponseAtMs = SystemClock.uptimeMillis()
+                    probeQueued.set(false)
                 }
-                lastTickNs = System.nanoTime()
-                if (monitoring) mainHandler.postDelayed(this, EXPECTED_INTERVAL_MS)
             }
-        }
-        monitorRunnable = runnable
-        mainHandler.postDelayed(runnable, EXPECTED_INTERVAL_MS)
+            val now = SystemClock.uptimeMillis()
+            val stalledFor = now - lastMainResponseAtMs
+            if (stalledFor < thresholdMs + POLL_MS) return@scheduleAtFixedRate
+            val previous = lastJankLogAtMs.get()
+            if (now - previous < LOG_RATE_LIMIT_MS || !lastJankLogAtMs.compareAndSet(previous, now)) return@scheduleAtFixedRate
+
+            // Read the target thread while it is still stalled. Repeated samples help distinguish stable app frames.
+            val samples = ArrayList<Array<StackTraceElement>>(3)
+            repeat(3) { index ->
+                samples.add(mainThread.stackTrace)
+                if (index < 2) try { Thread.sleep(25L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
+            val sampledStack = samples.firstOrNull() ?: emptyArray()
+            val appFrames = samples.flatMap { it.asList() }.filter {
+                (it.className.startsWith("com.naghambest.hd") || it.className.startsWith("com.nagham.")) &&
+                    !it.className.startsWith("com.nagham.diagnostics.AppDiagnosticsRecorder")
+            }.distinct().take(30)
+            val topFrame = appFrames.firstOrNull()?.let {
+                "${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})"
+            } ?: "لم تظهر دالة من كود التطبيق في عينات Stack Trace"
+            val actionAge = if (lastUserActionAtMs > 0L) now - lastUserActionAtMs else -1L
+            val actionText = if (actionAge >= 0L) "$lastUserAction (قبل ${actionAge}ms)" else lastUserAction
+            val stackText = sampledStack.take(70).joinToString("\n") { "  at ${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})" }
+            val detail = buildString {
+                append("تأخر الخيط الرئيسي: ${stalledFor}ms\n")
+                append("آخر تفاعل للمستخدم: $actionText\n")
+                append("أعلى إطار مرصود من كود التطبيق: $topFrame\n")
+                append("عينة Stack Trace حية (حتى 70 إطاراً):\n")
+                append(stackText.ifBlank { "  لا توجد إطارات تطبيق؛ قد يكون الانتظار داخل Android أو Media3 أو طبقة أصلية." })
+                append("\nتنبيه: الإطار المرصود دليل على ما كان يعمل وقت العينة، وليس إثباتاً منفرداً للسبب الجذري إذا كان الانتظار داخل نظام خارجي.")
+            }
+            appContext?.let { recordEvent(it, "MAIN_THREAD_JANK", detail) }
+        }, POLL_MS, POLL_MS, TimeUnit.MILLISECONDS)
     }
 
     @Synchronized
     fun stopMainThreadJankMonitor() {
-        monitoring = false
-        monitorRunnable?.let { mainHandler.removeCallbacks(it) }
-        monitorRunnable = null
+        running = false
+        monitorTask?.cancel(false)
+        monitorTask = null
+        probeQueued.set(false)
     }
 
     fun getLogFile(context: Context): File {
@@ -99,14 +133,34 @@ object AppDiagnosticsRecorder {
         return File(dir, LOG_FILE_NAME)
     }
 
-    fun readLogs(context: Context): String {
+    fun readLogs(context: Context): String = runCatching {
         val file = getLogFile(context)
-        return runCatching { if (file.exists()) file.readText(Charsets.UTF_8) else "" }
-            .getOrDefault("")
+        if (file.exists()) file.readText(Charsets.UTF_8) else ""
+    }.getOrDefault("")
+
+    fun deleteLogEntry(context: Context, entry: String): Boolean = synchronized(fileLock) {
+        val file = getLogFile(context)
+        if (!file.exists()) return@synchronized false
+        val lines = file.readLines(Charsets.UTF_8)
+        val entries = mutableListOf<String>()
+        val current = StringBuilder()
+        lines.forEach { line ->
+            if (line.startsWith("[") && line.contains("] [")) {
+                if (current.isNotEmpty()) entries += current.toString().trim()
+                current.setLength(0)
+            }
+            if (current.isNotEmpty()) current.append('\n')
+            current.append(line)
+        }
+        if (current.isNotEmpty()) entries += current.toString().trim()
+        val updated = entries.filterNot { it == entry.trim() }
+        if (updated.size == entries.size) false
+        else { file.writeText(updated.joinToString("\n") + if (updated.isEmpty()) "" else "\n", Charsets.UTF_8); true }
     }
 
-    fun clearLogs(context: Context) {
+    fun clearLogs(context: Context) = synchronized(fileLock) {
         val file = getLogFile(context)
         runCatching { if (file.exists()) file.writeText("", Charsets.UTF_8) }
+        Unit
     }
 }

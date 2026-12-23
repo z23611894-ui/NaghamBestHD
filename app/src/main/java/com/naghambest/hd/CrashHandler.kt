@@ -61,6 +61,14 @@ object CrashHandler {
         return prefs.getStringSet(KEY_LOGS, emptySet())?.toList().orEmpty()
     }
 
+    fun deleteLog(context: Context, entry: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val values = prefs.getStringSet(KEY_LOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val removed = values.remove(entry)
+        if (removed) prefs.edit().putStringSet(KEY_LOGS, values).apply()
+        return removed
+    }
+
     fun clearLogs(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().remove(KEY_LOGS).apply()

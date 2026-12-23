@@ -1,6 +1,7 @@
 package com.nagham.videoplayer.data
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "video_items")
@@ -21,5 +22,6 @@ data class VideoTrackEntity(
     val lastPlayedAtMs: Long = 0L,
     val isTrashed: Boolean = false,
     val trashedAtMs: Long = 0L,
-    val fileExtension: String = ""
+    val fileExtension: String = "",
+    @ColumnInfo(defaultValue = "0") val isFavorite: Boolean = false
 )

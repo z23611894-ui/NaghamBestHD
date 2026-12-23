@@ -33,9 +33,13 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
         // Optionally try to rename in MediaStore if it's a display name change
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                val values = android.content.ContentValues().apply {
-                    put(MediaStore.Audio.Media.DISPLAY_NAME, newTitle)
+                val parsedUri = Uri.parse(uri)
+                val oldDisplayName = context.contentResolver.query(parsedUri, arrayOf(MediaStore.Audio.Media.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
+                val extension = oldDisplayName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() && it.length <= 8 }
+                val displayName = if (extension != null && !newTitle.endsWith(".$extension", ignoreCase = true)) "$newTitle.$extension" else newTitle
+                val values = android.content.ContentValues().apply { put(MediaStore.Audio.Media.DISPLAY_NAME, displayName) }
                 context.contentResolver.update(Uri.parse(uri), values, null, null)
             } catch (e: Exception) {
                 // If it fails (e.g. RecoverableSecurityException), we still updated the DB title for app display.
@@ -55,6 +59,7 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
 
     suspend fun scanDevice(): Int = withContext(Dispatchers.IO) {
         val previous = dao.allOnce().associateBy { it.uri }
+        var nextTrackNumber = (previous.values.maxOfOrNull { it.trackNumber } ?: 0) + 1
         val projection = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DISPLAY_NAME,
@@ -111,7 +116,9 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
                     lastPositionMs = old?.lastPositionMs ?: 0L,
                     isTrashed = old?.isTrashed ?: false,
                     trashReason = old?.trashReason.orEmpty(),
-                    deletedAtMs = old?.deletedAtMs ?: 0L
+                    deletedAtMs = old?.deletedAtMs ?: 0L,
+                    isFavorite = old?.isFavorite ?: false,
+                    trackNumber = old?.trackNumber?.takeIf { it > 0 } ?: nextTrackNumber++
                 )
             }
         }
@@ -148,6 +155,7 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
             runCatching { retriever.release() }
         }
         val titleWithExt = nameAndSize?.first ?: "${System.currentTimeMillis()}.audio"
+        val existing = dao.byUri(uri.toString())
         val entity = AudioTrackEntity(
             uri = uri.toString(),
             title = titleWithExt.substringBeforeLast('.', titleWithExt),
@@ -158,7 +166,9 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
             metadataDateMs = metadataDate,
             metadataChecked = true,
             relativePath = "مستورد",
-            lastPositionMs = dao.byUri(uri.toString())?.lastPositionMs ?: 0L
+            lastPositionMs = existing?.lastPositionMs ?: 0L,
+            isFavorite = existing?.isFavorite ?: false,
+            trackNumber = existing?.trackNumber?.takeIf { it > 0 } ?: dao.nextTrackNumber()
         )
         dao.upsert(entity)
         entity
@@ -174,6 +184,10 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    suspend fun setFavorite(uri: String, favorite: Boolean) = withContext(Dispatchers.IO) {
+        dao.setFavorite(uri, favorite)
     }
 
     suspend fun updatePosition(uri: String, positionMs: Long) = withContext(Dispatchers.IO) {
