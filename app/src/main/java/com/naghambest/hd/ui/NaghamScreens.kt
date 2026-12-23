@@ -869,23 +869,18 @@ private fun PlayerScreen(
             ) {
                 val artworkBitmap = bitmap
                 if (artworkBitmap != null) {
-                    androidx.compose.foundation.Image(artworkBitmap, "غلاف المقطع", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    androidx.compose.foundation.Image(
+                        artworkBitmap, "غلاف المقطع",
+                        Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(104.dp).clip(RoundedCornerShape(24.dp)).background(Brush.radialGradient(listOf(Color(0xFFFFF3C4), Color(0xFFD4AF37), Color(0xFFB76E79), Color(0xFFC0C5CE)))).border(1.5.dp, Champagne, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.MusicNote, null, tint = Obsidian, modifier = Modifier.size(65.dp))
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Text(current?.title ?: "نغم الأفضل", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Text(if (current != null) "المقطع ${(tracks.indexOfFirst { it.uri == current.uri } + 1).coerceAtLeast(1)} من ${tracks.size}" else "مكتبتك الصوتية", color = TextMuted, fontSize = 11.sp)
-                    }
-                        } else {
-                            androidx.compose.foundation.Image(
-                                painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
-                                contentDescription = "غلاف موسيقي",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                            )
+                    androidx.compose.foundation.Image(
+                        painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
+                        contentDescription = "غلاف موسيقي",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
                     Icon(Icons.Default.PhotoCamera, null, tint = Champagne, modifier = Modifier.size(18.dp))
