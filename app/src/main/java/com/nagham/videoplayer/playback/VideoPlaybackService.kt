@@ -14,7 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.nagham.videoplayer.CrashLogger
-import com.nagham.videoplayer.MainActivity
+import com.nagham.videoplayer.VideoPlayerActivity
 import com.nagham.videoplayer.data.VideoDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +103,7 @@ class VideoPlaybackService : MediaSessionService() {
             }
         })
         val pending = PendingIntent.getActivity(this, 77,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(this, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player).setSessionActivity(pending).build()
         handler.post(persistTask)
