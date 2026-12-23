@@ -80,3 +80,9 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// LOCAL_MONITORING_LIBS
+dependencies {
+    implementation(files("libs/acra-core-5.14.2.aar"))
+    implementation(files("libs/metrics-performance-1.0.0.aar"))
+}
