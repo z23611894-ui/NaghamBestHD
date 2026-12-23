@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.naghambest.hd
 
+import androidx.compose.ui.res.painterResource
+
 import android.graphics.BitmapFactory
 import android.app.Activity
 import android.content.Intent
@@ -21,6 +23,7 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -150,6 +153,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var playlistOpen by rememberSaveable { mutableStateOf(false) }
+    val libraryListState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable {
         mutableStateOf(SortMode.fromKey(context.getSharedPreferences("nagham_preferences", 0).getInt("sort_mode", 0)))
@@ -183,8 +188,12 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         if (openPlayerRequest > 0) page = AppPage.PLAYER
     }
 
-    BackHandler(enabled = settingsOpen || page != AppPage.LIBRARY) {
-        if (settingsOpen) settingsOpen = false else page = AppPage.LIBRARY
+    BackHandler(enabled = playlistOpen || settingsOpen || page != AppPage.LIBRARY) {
+        when {
+            playlistOpen -> playlistOpen = false
+            settingsOpen -> settingsOpen = false
+            else -> page = AppPage.LIBRARY
+        }
     }
 
     LaunchedEffect(sortMode) {
@@ -201,6 +210,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         Box(Modifier.fillMaxSize().background(Obsidian)) {
             when (page) {
                 AppPage.LIBRARY -> LibraryScreen(
+                    listState = libraryListState,
                     tracks = libraryTracks,
                     allCount = tracks.size,
                     current = current,
@@ -231,6 +241,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     libraryCount = tracks.size,
                     onLibrary = { page = AppPage.LIBRARY },
                     onSettings = { settingsOpen = true },
+                    onPlaylist = { playlistOpen = true },
                     onAdd = { importLauncher.launch(arrayOf("audio/*")) },
                     onArtwork = { artworkLauncher.launch("image/*") },
                     onTimeSettings = { settingsOpen = true }
@@ -293,11 +304,75 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
             }
         }
+        if (playlistOpen) {
+            AudioPlaylistSheet(
+                tracks = playbackQueue,
+                currentUri = current?.uri,
+                onDismiss = { playlistOpen = false },
+                onSelect = { selected -> viewModel.playTrack(selected, playbackQueue) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioPlaylistSheet(
+    tracks: List<AudioTrackEntity>,
+    currentUri: String?,
+    onDismiss: () -> Unit,
+    onSelect: (AudioTrackEntity) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SurfaceDark,
+        contentColor = TextMain,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = DeepGold) }
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp).padding(bottom = 22.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("قائمة المقاطع الصوتية", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f))
+                Text("${tracks.size} ملف", color = TextMuted, fontSize = 10.sp)
+            }
+            if (tracks.isEmpty()) {
+                Text("لا توجد ملفات صوتية في المكتبة.", color = TextMuted, modifier = Modifier.padding(vertical = 24.dp))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                    contentPadding = PaddingValues(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(tracks, key = { _, track -> track.uri }) { index, track ->
+                        val active = track.uri == currentUri
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+                                .background(if (active) GemActive else Gem)
+                                .border(1.dp, if (active) DeepGold else Color.Transparent, RoundedCornerShape(13.dp))
+                                .clickable { onSelect(track) }.padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(if (active) Icons.Default.Equalizer else Icons.Default.MusicNote, null,
+                                tint = if (active) Champagne else TextMuted, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("${index + 1}. ${track.title}", color = TextMain, fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(formatTime(track.durationMs), color = TextMuted, fontSize = 9.sp)
+                            }
+                            if (active) Text("قيد التشغيل", color = Champagne, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun LibraryScreen(
+    listState: LazyListState,
     tracks: List<AudioTrackEntity>,
     allCount: Int,
     current: AudioTrackEntity?,
@@ -319,7 +394,6 @@ private fun LibraryScreen(
     onOpenPlayer: () -> Unit,
     onVideo: () -> Unit
 ) {
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
@@ -721,6 +795,7 @@ private fun PlayerScreen(
     libraryCount: Int,
     onLibrary: () -> Unit,
     onSettings: () -> Unit,
+    onPlaylist: () -> Unit,
     onAdd: () -> Unit,
     onArtwork: () -> Unit,
     onTimeSettings: () -> Unit
@@ -804,6 +879,13 @@ private fun PlayerScreen(
                         Text(current?.title ?: "نغم الأفضل", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         Text(if (current != null) "المقطع ${(tracks.indexOfFirst { it.uri == current.uri } + 1).coerceAtLeast(1)} من ${tracks.size}" else "مكتبتك الصوتية", color = TextMuted, fontSize = 11.sp)
                     }
+                        } else {
+                            androidx.compose.foundation.Image(
+                                painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
+                                contentDescription = "غلاف موسيقي",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                            )
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
                     Icon(Icons.Default.PhotoCamera, null, tint = Champagne, modifier = Modifier.size(18.dp))
@@ -882,6 +964,7 @@ private fun PlayerScreen(
             ) {
                 BottomPlayerAction(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "كتم الصوت", viewModel::toggleMute)
                 BottomPlayerAction(Icons.Default.DeleteOutline, "حذف المقطع", viewModel::deleteCurrentTrack)
+                BottomPlayerAction(Icons.Default.QueueMusic, "قائمة المقاطع", onPlaylist)
                 BottomPlayerAction(Icons.Default.Settings, "الإعدادات", onSettings)
                 BottomPlayerAction(Icons.Default.Timer, "ضبط الوقت", { showTimeDrawer = !showTimeDrawer })
                 BottomPlayerAction(Icons.Default.Fullscreen, "ملء الشاشة") {

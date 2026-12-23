@@ -296,9 +296,15 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     fun setSpeed(value: Float) {
         _speed.value = value.coerceIn(0.5f, 2f); prefs.edit().putFloat(KEY_SPEED, _speed.value).apply(); applyPlaybackSettings()
     }
+    fun resetSpeed() = setSpeed(1.0f)
+    fun resetPitch() = setPitch(0)
+
     fun setPitch(semitones: Int) {
         _pitch.value = semitones.coerceIn(-6, 6); prefs.edit().putInt(KEY_PITCH, _pitch.value).apply(); applyPlaybackSettings()
     }
+    fun resetSpeed() = setSpeed(1.0f)
+    fun resetPitch() = setPitch(0)
+
     private fun applyPlaybackSettings() {
         val player = _controller.value ?: return
         val pitchFactor = Math.pow(2.0, _pitch.value.toDouble() / 12.0).toFloat()
