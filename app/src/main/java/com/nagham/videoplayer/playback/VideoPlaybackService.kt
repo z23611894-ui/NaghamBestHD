@@ -105,7 +105,8 @@ class VideoPlaybackService : MediaSessionService() {
         val pending = PendingIntent.getActivity(this, 77,
             Intent(this, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player).setSessionActivity(pending).build()
+        session = MediaSession.Builder(this, player)
+            .setId("nagham_video_session").setSessionActivity(pending).build()
         handler.post(persistTask)
         sleepEndAt = prefs.getLong(KEY_SLEEP_END, 0L)
         if (sleepEndAt > System.currentTimeMillis()) handler.post(sleepTask)

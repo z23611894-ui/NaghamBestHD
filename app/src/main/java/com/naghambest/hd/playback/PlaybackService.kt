@@ -82,6 +82,8 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(skipMs)
             .setSeekForwardIncrementMs(skipMs)
             .build()
+        // Keep the Previous command targeting the previous queued track at any playback position.
+        player.setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
         player.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -122,6 +124,7 @@ class PlaybackService : MediaSessionService() {
         val activityIntent = Intent(this, com.naghambest.hd.MainActivity::class.java)
         val sessionActivity = PendingIntent.getActivity(this, 0, activityIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         mediaSession = MediaSession.Builder(this, player)
+            .setId("nagham_music_session")
             .setSessionActivity(sessionActivity)
             .setCallback(object : MediaSession.Callback {
                 override fun onMediaButtonEvent(
