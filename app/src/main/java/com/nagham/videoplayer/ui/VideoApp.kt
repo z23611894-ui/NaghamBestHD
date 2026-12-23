@@ -978,53 +978,67 @@ private fun VideoPlayerScreen(
                     IconButton(onClick = { locked = true; controlsVisible = false }) { Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink) }
                 }
                 Spacer(Modifier.weight(1f))
-                Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = if (isLandscape) 3.dp else 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 7.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatTime(position), color = SoftText, fontSize = 10.sp)
-                        Text(formatTime(duration), color = SoftText, fontSize = 10.sp)
-                    }
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xC8090712))
+                    .padding(horizontal = if (isLandscape) 10.dp else 13.dp, vertical = if (isLandscape) 4.dp else 9.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 6.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(formatTime(position), color = SoftText, fontSize = 10.sp)
                     Slider(
                         value = slider.coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
                         onValueChange = { seekInProgress = true; slider = it },
                         onValueChangeFinished = { viewModel.seekTo(slider.toLong()); seekInProgress = false },
                         valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                        modifier = Modifier.fillMaxWidth().drawBehind {
+                        modifier = Modifier.weight(1f).drawBehind {
                             val y = size.height / 2f
                             val fraction = if (duration > 0L) (slider / duration.toFloat()).coerceIn(0f, 1f) else 0f
-                            drawLine(Color(0xFF39314D), Offset(0f, y), Offset(size.width, y),
-                                strokeWidth = 7.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawLine(Color(0xFF9981B0), Offset(0f, y), Offset(size.width, y),
+                                strokeWidth = 5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
                             if (fraction > 0f) {
-                                drawLine(Brush.horizontalGradient(listOf(Color(0xFFD8C8FF), Accent, AccentPink, Color(0xFF8B78D6))),
-                                    Offset(size.width, y), Offset(size.width * (1f - fraction), y),
-                                    strokeWidth = 7.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                drawLine(Brush.horizontalGradient(listOf(Color(0xFF7D68FF), Accent, AccentPink, Color(0xFFFFB7D6))),
+                                    Offset(0f, y), Offset(size.width * fraction, y),
+                                    strokeWidth = 5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
                             }
                         },
-                        colors = SliderDefaults.colors(thumbColor = Color(0xFFEDE5FF), activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent)
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFFFDE5FF), activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent)
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
-                        PlayerControl(Icons.Default.Replay10, "رجوع") { viewModel.seekBy(-skip) }
-                        PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل", large = true) { viewModel.togglePlayPause() }
-                        PlayerControl(Icons.Default.Forward10, "تقديم") { viewModel.seekBy(skip) }
-                        PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        PlayerControl(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار", active = repeat) { viewModel.toggleRepeat() }
-                        PlayerControl(Icons.Default.ScreenRotation, "تدوير") {
+                    Text(formatTime(duration), color = SoftText, fontSize = 10.sp)
+                    IconButton(
+                        onClick = {
                             rotation = (rotation + 1) % 3
                             activity?.requestedOrientation = when (rotation) {
                                 1 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                                 2 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                                 else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             }
-                        }
-                        PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "السماعات", active = audioOnly) { viewModel.setAudioOnly(!audioOnly) }
-                        PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
+                        },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.ScreenRotation, "تدوير", tint = Accent, modifier = Modifier.size(18.dp))
                     }
                 }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "صوت", active = audioOnly) { viewModel.setAudioOnly(!audioOnly) }
+                    PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
+                    PlayerControl(Icons.Default.Replay10, "رجوع") { viewModel.seekBy(-skip) }
+                    PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل",
+                        large = true) { viewModel.togglePlayPause() }
+                    PlayerControl(Icons.Default.Forward10, "تقديم") { viewModel.seekBy(skip) }
+                    PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
+                    PlayerControl(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار", active = repeat) { viewModel.toggleRepeat() }
+                    PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
+                }
             }
-        }
         if (!message.isNullOrBlank()) {
             Text(message!!, color = SoftText, fontSize = 10.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 50.dp, start = 18.dp, end = 18.dp)
