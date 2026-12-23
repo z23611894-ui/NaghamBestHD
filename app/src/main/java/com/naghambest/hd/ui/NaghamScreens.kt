@@ -819,18 +819,20 @@ private fun PlayerScreen(
                     onJump = { h, m, s -> viewModel.seekTo((h * 3_600L + m * 60L + s) * 1_000L); showTimeDrawer = false }
                 )
             }
-            Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showTimeDrawer = !showTimeDrawer }, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Gem).border(1.dp, DeepGold, RoundedCornerShape(14.dp))) {
-                    Icon(Icons.Default.Schedule, "ضبط الوقت", tint = Champagne)
-                }
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${formatTime(position)} / ${formatTime(duration.takeIf { it > 0 } ?: current?.durationMs ?: 0L)}", color = Champagne, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text("الوقت المنقضي / المدة الكاملة", color = TextMuted, fontSize = 9.sp)
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (repeat) GemActive else Gem).border(1.dp, if (repeat) Champagne else DeepGold, RoundedCornerShape(14.dp))) {
-                    Icon(Icons.Default.RepeatOne, "تكرار المقطع", tint = if (repeat) Champagne else TextMuted)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showTimeDrawer = !showTimeDrawer }, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Gem).border(1.dp, DeepGold, RoundedCornerShape(14.dp))) {
+                        Icon(Icons.Default.Schedule, "ضبط الوقت", tint = Champagne)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${formatTime(position)} / ${formatTime(duration.takeIf { it > 0 } ?: current?.durationMs ?: 0L)}", color = Champagne, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("الوقت المنقضي / المدة الكاملة", color = TextMuted, fontSize = 9.sp)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (repeat) GemActive else Gem).border(1.dp, if (repeat) Champagne else DeepGold, RoundedCornerShape(14.dp))) {
+                        Icon(Icons.Default.RepeatOne, "تكرار المقطع", tint = if (repeat) Champagne else TextMuted)
+                    }
                 }
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -961,13 +963,6 @@ private fun PlayerControl(label: String, icon: androidx.compose.ui.graphics.vect
                 tint = Color(0xFFFFFBEB),
                 modifier = Modifier.size(if (emphasized) 32.dp else 25.dp)
             )
-            if (number != null) Text(
-                number,
-                color = Color(0xFFFFFBEB),
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
-            )
         }
         Spacer(Modifier.height(4.dp))
         Text(label, color = Champagne, fontSize = 9.sp, maxLines = 1)
@@ -976,12 +971,12 @@ private fun PlayerControl(label: String, icon: androidx.compose.ui.graphics.vect
 
 @Composable
 private fun BottomPlayerAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 3.dp)) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Gem), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Champagne, modifier = Modifier.size(19.dp))
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 3.dp)) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Gem), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Champagne, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.height(3.dp))
-        Text(label, color = TextMuted, fontSize = 9.sp)
+        Text(label, color = TextMuted, fontSize = 8.sp, maxLines = 1)
     }
 }
 

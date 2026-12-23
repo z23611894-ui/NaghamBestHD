@@ -36,7 +36,15 @@ class PlaybackService : MediaSessionService() {
         when (headsetTapCount) {
             1 -> if (player.isPlaying) player.pause() else player.play()
             2 -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
-            3 -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else restartCurrentTrackFromBeginning()
+            3 -> {
+                saveCurrentPosition()
+                if (player.hasPreviousMediaItem()) {
+                    player.seekToPreviousMediaItem()
+                } else {
+                    val count = player.mediaItemCount
+                    if (count > 0) player.seekTo(count - 1, C.TIME_UNSET)
+                }
+            }
         }
         headsetTapCount = 0
     }

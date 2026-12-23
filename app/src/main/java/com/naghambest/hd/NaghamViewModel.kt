@@ -358,19 +358,13 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         if (current != null) saveTrackPosition(current.uri, player.currentPosition)
         if (active.isEmpty()) {
             if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
-            else current?.let { player.seekTo(0L); saveTrackPosition(it.uri, 0L) }
             return
         }
         val index = active.indexOfFirst { it.uri == current?.uri }
-        if (index == 0 && current != null) {
-            // At the beginning of the queue, Previous restarts this track instead of reloading its old offset.
-            player.seekTo(0L)
-            saveTrackPosition(current.uri, 0L)
-            return
+        val previousIndex = if (index <= 0) active.lastIndex else index - 1
+        if (previousIndex >= 0 && previousIndex < active.size) {
+            playTrack(active[previousIndex], active)
         }
-        val previousIndex = if (index < 0) active.lastIndex else index - 1
-        if (previousIndex >= 0) playTrack(active[previousIndex], active)
-        else current?.let { player.seekTo(0L); saveTrackPosition(it.uri, 0L) }
     }
 
     fun toggleRepeat() {
