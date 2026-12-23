@@ -715,14 +715,9 @@ private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onS
         if (!audioOnly) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { ctx -> PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    keepScreenOn = true
-                    player = controller
-                } },
-                update = { view -> if (view.player !== controller) view.player = controller }
+                factory = { ctx -> android.view.LayoutInflater.from(ctx).inflate(com.naghambest.hd.R.layout.nagham_video_player_view, null, false) as PlayerView },
+                update = { view -> if (view.player !== controller) view.player = controller; view.keepScreenOn = true },
+                onRelease = { view -> view.player = null; view.keepScreenOn = false }
             )
         } else {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {

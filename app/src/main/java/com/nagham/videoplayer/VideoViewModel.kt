@@ -190,6 +190,7 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
                 if (version != requestVersion || _controller.value !== player) return@launch
                 _position.value = savedPosition
                 _duration.value = item.durationMs.coerceAtLeast(0L)
+                player.stop()
                 player.setMediaItems(mediaItems, mediaIndex, savedPosition)
                 player.prepare()
                 player.play()
