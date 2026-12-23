@@ -54,7 +54,7 @@
             android:screenOrientation="unspecified" />
 
         <service
-            android:name=".video.playback.VideoPlaybackService"
+            android:name="com.nagham.videoplayer.playback.VideoPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
