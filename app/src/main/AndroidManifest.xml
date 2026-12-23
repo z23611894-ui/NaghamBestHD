@@ -47,7 +47,7 @@
         </provider>
 
         <activity
-            android:name=".video.ui.VideoActivity"
+            android:name="com.nagham.videoplayer.VideoPlayerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
             android:launchMode="singleTop"

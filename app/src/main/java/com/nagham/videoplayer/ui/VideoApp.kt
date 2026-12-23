@@ -1,0 +1,842 @@
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.media3.common.util.UnstableApi::class
+)
+
+package com.nagham.videoplayer.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.util.LruCache
+import android.util.Size
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.nagham.videoplayer.CrashLogger
+import com.nagham.videoplayer.VideoViewModel
+import com.nagham.videoplayer.data.VideoGrouping
+import com.nagham.videoplayer.data.VideoTrackEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val PageBg = Color(0xFF080611)
+private val CardBg = Color(0xFF141126)
+private val CardRaised = Color(0xFF211B39)
+private val Accent = Color(0xFFB69CFF)
+private val AccentPink = Color(0xFFF178C8)
+private val SoftText = Color(0xFFF5F1FF)
+private val MutedText = Color(0xFFAAA3C0)
+private val Warning = Color(0xFFFF8297)
+
+private val videoThumbCache = object : LruCache<String, Bitmap>(6 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+}
+
+@Composable
+fun VideoApp(viewModel: VideoViewModel) {
+    val videos by viewModel.videos.collectAsState()
+    val folders by viewModel.folders.collectAsState()
+    val trash by viewModel.trash.collectAsState()
+    val lastUri by viewModel.lastVideoUri.collectAsState()
+    val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
+    val busy by viewModel.busy.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+
+    var page by rememberSaveable { mutableStateOf("videos") }
+    var selectedFolderKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var sortMode by rememberSaveable { mutableStateOf("modified") }
+    var sortMenu by remember { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingActions by remember { mutableStateOf<List<VideoTrackEntity>?>(null) }
+    var pendingSdItems by remember { mutableStateOf<List<VideoTrackEntity>>(emptyList()) }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            viewModel.importVideos(uris)
+        }
+    }
+    val sdLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && pendingSdItems.isNotEmpty()) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            viewModel.copyToTree(pendingSdItems, uri)
+        }
+        pendingSdItems = emptyList()
+    }
+
+    LaunchedEffect(openPlayerRequest) {
+        if (openPlayerRequest) {
+            page = "player"
+            viewModel.consumeOpenPlayerRequest()
+        }
+    }
+
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) {
+            snackbar.showSnackbar(message!!)
+            viewModel.clearMessage()
+        }
+    }
+
+    val lastVideo = remember(videos, lastUri) { videos.firstOrNull { it.uri == lastUri } }
+    val selectedFolder = folders.firstOrNull { it.key == selectedFolderKey }
+    val query = search.trim().lowercase(Locale.ROOT)
+    val filteredVideos = remember(videos, query, sortMode) {
+        val found = videos.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) || it.relativePath.lowercase(Locale.ROOT).contains(query) }
+        when (sortMode) {
+            "oldest" -> found.sortedBy { it.dateAddedSec }
+            "name_asc" -> found.sortedBy { it.title.lowercase(Locale.ROOT) }
+            "name_desc" -> found.sortedByDescending { it.title.lowercase(Locale.ROOT) }
+            "longest" -> found.sortedByDescending { it.durationMs }
+            "shortest" -> found.sortedBy { it.durationMs }
+            "largest" -> found.sortedByDescending { it.sizeBytes }
+            "added" -> found.sortedByDescending { it.dateAddedSec }
+            else -> found.sortedByDescending { it.dateModifiedSec }
+        }
+    }
+
+    BackHandler(enabled = page == "player" || page == "logs" || selectedFolderKey != null) {
+        when {
+            page == "player" -> { viewModel.onPlayerScreenClosed(); page = "videos" }
+            page == "logs" -> page = "videos"
+            selectedFolderKey != null -> selectedFolderKey = null
+        }
+    }
+
+    Scaffold(
+        containerColor = PageBg,
+        topBar = {
+            if (page != "player" && page != "logs") {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color(0xFF1A1230), PageBg)))
+                        .statusBarsPadding()
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(43.dp).clip(RoundedCornerShape(15.dp))
+                                .background(Brush.linearGradient(listOf(Accent, AccentPink))),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Default.PlayCircleFilled, null, tint = Color(0xFF170E2A), modifier = Modifier.size(28.dp)) }
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("نغم فيديو", color = SoftText, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("مشغّل الفيديو المستقل", color = MutedText, fontSize = 10.sp)
+                        }
+                        IconButton(onClick = { viewModel.scanLibrary(force = true) }, enabled = !busy) {
+                            Icon(Icons.Default.Refresh, "تحديث المكتبة", tint = Accent)
+                        }
+                        IconButton(onClick = { importLauncher.launch(arrayOf("video/*")) }) {
+                            Icon(Icons.Default.AddToPhotos, "إضافة فيديو", tint = AccentPink)
+                        }
+                        IconButton(onClick = { settingsOpen = true }) {
+                            Icon(Icons.Default.Tune, "إعدادات الفيديو", tint = SoftText)
+                        }
+                    }
+                    if (page == "videos" || page == "folders") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = search,
+                                onValueChange = { search = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                placeholder = { Text("ابحث عن فيديو أو مجلد", fontSize = 12.sp) },
+                                leadingIcon = { Icon(Icons.Default.Search, null, tint = MutedText) },
+                                trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, null) } },
+                                shape = RoundedCornerShape(15.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Accent,
+                                    unfocusedBorderColor = Color(0xFF3A3153),
+                                    focusedTextColor = SoftText,
+                                    unfocusedTextColor = SoftText,
+                                    cursorColor = Accent
+                                )
+                            )
+                            if (page == "videos") {
+                                Box {
+                                    IconButton(onClick = { sortMenu = true }) { Icon(Icons.Default.Sort, "ترتيب الفيديوهات", tint = Accent) }
+                                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                        listOf(
+                                            "modified" to "آخر تعديل",
+                                            "added" to "الأحدث إضافة",
+                                            "oldest" to "الأقدم إضافة",
+                                            "name_asc" to "الاسم تصاعدياً",
+                                            "name_desc" to "الاسم تنازلياً",
+                                            "longest" to "الأطول مدة",
+                                            "shortest" to "الأقصر مدة",
+                                            "largest" to "الأكبر حجماً"
+                                        ).forEach { (key, label) ->
+                                            DropdownMenuItem(text = { Text(label) }, onClick = { sortMode = key; sortMenu = false })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = busy) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = AccentPink, trackColor = Color.Transparent)
+                    }
+                }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (page != "player" && page != "logs") {
+                NavigationBar(containerColor = Color(0xFF100D1E), contentColor = SoftText) {
+                    NavigationBarItem(
+                        selected = page == "videos", onClick = { page = "videos"; selectedFolderKey = null },
+                        icon = { Icon(Icons.Default.VideoLibrary, null) }, label = { Text("الفيديوهات", fontSize = 9.sp) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
+                    )
+                    NavigationBarItem(
+                        selected = page == "folders", onClick = { page = "folders"; selectedFolderKey = null },
+                        icon = { Icon(Icons.Default.FolderOpen, null) }, label = { Text("المجلدات", fontSize = 9.sp) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
+                    )
+                    NavigationBarItem(
+                        selected = false, onClick = { if (lastVideo != null) { viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
+                        enabled = lastVideo != null,
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
+                    )
+                    NavigationBarItem(
+                        selected = page == "trash", onClick = { page = "trash"; selectedFolderKey = null },
+                        icon = { Icon(Icons.Default.DeleteSweep, null) }, label = { Text("السلة", fontSize = 9.sp) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).background(PageBg)) {
+            when (page) {
+                "player" -> VideoPlayerScreen(
+                    viewModel = viewModel,
+                    onBack = { viewModel.onPlayerScreenClosed(); page = "videos" },
+                    onSettings = { settingsOpen = true }
+                )
+                "logs" -> ErrorLogsScreen(onBack = { page = "videos" })
+                "trash" -> TrashScreen(trash, onRestore = viewModel::restore)
+                "folders" -> {
+                    if (selectedFolder != null) {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { selectedFolderKey = null }) { Icon(Icons.Default.ArrowForward, "رجوع", tint = Accent) }
+                                Column(Modifier.weight(1f)) {
+                                    Text(selectedFolder.title, color = SoftText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    Text("${selectedFolder.items.size} ملف · ${selectedFolder.episodeCount} حلقة معروفة", color = MutedText, fontSize = 10.sp)
+                                }
+                                IconButton(onClick = { pendingActions = selectedFolder.items }) { Icon(Icons.Default.MoreVert, "خيارات المجلد", tint = Accent) }
+                            }
+                            VideoList(selectedFolder.items.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) },
+                                onOpen = { viewModel.playVideo(it, selectedFolder.items); page = "player" },
+                                onActions = { pendingActions = listOf(it) })
+                        }
+                    } else {
+                        val shownFolders = folders.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) }
+                        if (shownFolders.isEmpty()) EmptyState("لا توجد مجلدات فيديو", "عند العثور على فيديوهات الهاتف ستظهر هنا المجلدات والسلاسل والحلقات.")
+                        else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            items(shownFolders, key = { it.key }) { folder ->
+                                FolderCard(folder, onClick = { selectedFolderKey = folder.key }, onLongPress = { pendingActions = folder.items })
+                            }
+                        }
+                    }
+                }
+                "videos" -> {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("مكتبتك", color = SoftText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("${filteredVideos.size} فيديو", color = MutedText, fontSize = 11.sp)
+                        }
+                        if (filteredVideos.isEmpty()) EmptyState(
+                            if (videos.isEmpty()) "مكتبة الفيديو فارغة" else "لا توجد نتائج",
+                            if (videos.isEmpty()) "ابدأ بفحص الجهاز أو أضف فيديوهات من منتقي الملفات." else "جرّب كلمة بحث أخرى."
+                        ) else VideoList(filteredVideos,
+                            onOpen = { viewModel.playVideo(it, filteredVideos); page = "player" },
+                            onActions = { pendingActions = listOf(it) })
+                    }
+                }
+                else -> EmptyState("مكتبة الفيديو", "")
+            }
+        }
+    }
+
+    if (settingsOpen) VideoSettingsSheet(
+        viewModel = viewModel,
+        onClose = { settingsOpen = false },
+        onLogs = {
+            settingsOpen = false
+            if (page == "player") viewModel.onPlayerScreenClosed()
+            page = "logs"
+        }
+    )
+    pendingActions?.let { selected ->
+        VideoActionsSheet(
+            count = selected.size,
+            onClose = { pendingActions = null },
+            onShare = { viewModel.share(selected); pendingActions = null },
+            onCopyPhone = { viewModel.copyToPhone(selected); pendingActions = null },
+            onCopySd = { pendingSdItems = selected; pendingActions = null; sdLauncher.launch(null) },
+            onTrash = { viewModel.moveToTrash(selected); pendingActions = null }
+        )
+    }
+}
+
+@Composable
+private fun VideoList(
+    list: List<VideoTrackEntity>,
+    onOpen: (VideoTrackEntity) -> Unit,
+    onActions: (VideoTrackEntity) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 5.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        items(list, key = { it.uri }) { item -> VideoFileCard(item, onClick = { onOpen(item) }, onActions = { onActions(item) }) }
+    }
+}
+
+@Composable
+private fun VideoFileCard(item: VideoTrackEntity, onClick: () -> Unit, onActions: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(CardBg, Color(0xFF19152E))))
+            .border(1.dp, Color(0xFF30264B), RoundedCornerShape(18.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onActions)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        VideoThumbnail(item.uri, Modifier.width(112.dp).height(69.dp))
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${formatTime(item.durationMs)}  •  ${formatSize(item.sizeBytes)}", color = MutedText, fontSize = 9.sp)
+            Text(formatDate(item.dateModifiedSec), color = Color(0xFF9B85C8), fontSize = 9.sp)
+            if (item.lastPositionMs > 1_000L) {
+                Text("متابعة من ${formatTime(item.lastPositionMs)}", color = AccentPink, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                val fraction = if (item.durationMs > 0) (item.lastPositionMs.toFloat() / item.durationMs).coerceIn(0f, 1f) else 0f
+                Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color(0xFF37304A))) {
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Brush.horizontalGradient(listOf(Accent, AccentPink))))
+                }
+            }
+        }
+        IconButton(onClick = onActions, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.MoreVert, "خيارات الفيديو", tint = Accent, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun FolderCard(folder: VideoGrouping.Folder, onClick: () -> Unit, onLongPress: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(CardBg)
+            .border(1.dp, Color(0xFF30264B), RoundedCornerShape(17.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress).padding(13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(Color(0xFF5B438D), Color(0xFF211A3C)))), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.FolderSpecial, null, tint = Color(0xFFE0D1FF), modifier = Modifier.size(29.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(folder.title, color = SoftText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${folder.items.size} ملف · ${folder.episodeCount} حلقة", color = MutedText, fontSize = 10.sp)
+            Text("آخر تعديل ${formatDate(folder.latestModifiedSec)}", color = Color(0xFF9B85C8), fontSize = 9.sp)
+        }
+        Icon(Icons.Default.ChevronLeft, null, tint = Accent)
+    }
+}
+
+@Composable
+private fun VideoThumbnail(uriText: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = videoThumbCache.get(uriText), key1 = uriText) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                videoThumbCache.get(uriText) ?: runCatching {
+                    val uri = Uri.parse(uriText)
+                    val image = if (Build.VERSION.SDK_INT >= 29) {
+                        context.contentResolver.loadThumbnail(uri, Size(240, 144), null)
+                    } else {
+                        val retriever = android.media.MediaMetadataRetriever()
+                        try { retriever.setDataSource(context, uri); retriever.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) }
+                        finally { runCatching { retriever.release() } }
+                    }
+                    image?.let { videoThumbCache.put(uriText, it) }
+                    image
+                }.getOrNull()
+            }
+        }
+    }
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(CardRaised), contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, modifier = Modifier.fillMaxSize())
+        else Icon(Icons.Default.PlayCircleOutline, null, tint = Accent, modifier = Modifier.size(30.dp))
+        Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xAA080611)).padding(horizontal = 5.dp, vertical = 2.dp)) {
+            Icon(Icons.Default.PlayArrow, null, tint = SoftText, modifier = Modifier.size(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun TrashScreen(items: List<VideoTrackEntity>, onRestore: (VideoTrackEntity) -> Unit) {
+    if (items.isEmpty()) EmptyState("سلة الفيديو فارغة", "الفيديوهات التي تنقلها إلى السلة ستبقى هنا ويمكن استعادتها.")
+    else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        items(items, key = { it.uri }) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBg).padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                VideoThumbnail(it.uri, Modifier.width(86.dp).height(56.dp))
+                Spacer(Modifier.width(9.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(it.title, color = SoftText, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${formatTime(it.durationMs)} · ${formatSize(it.sizeBytes)}", color = MutedText, fontSize = 9.sp)
+                }
+                TextButton(onClick = { onRestore(it) }) { Text("استعادة", color = Accent, fontSize = 11.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, subtitle: String) {
+    Column(Modifier.fillMaxSize().padding(30.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(92.dp).clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(Color(0xFF46336C), Color(0xFF1A142A)))), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.MovieFilter, null, tint = Accent, modifier = Modifier.size(47.dp))
+        }
+        Spacer(Modifier.height(17.dp))
+        Text(title, color = SoftText, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(7.dp))
+            Text(subtitle, color = MutedText, fontSize = 11.sp, textAlign = TextAlign.Center, lineHeight = 17.sp)
+        }
+    }
+}
+
+@Composable
+private fun VideoActionsSheet(
+    count: Int,
+    onClose: () -> Unit,
+    onShare: () -> Unit,
+    onCopyPhone: () -> Unit,
+    onCopySd: () -> Unit,
+    onTrash: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = CardBg, contentColor = SoftText) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("إجراءات الفيديو", color = Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("العناصر المحددة: $count", color = MutedText, fontSize = 10.sp)
+            ActionRow(Icons.Default.Share, "مشاركة", "إرسال الفيديو عبر التطبيقات", onShare)
+            ActionRow(Icons.Default.SaveAlt, "نسخ إلى الهاتف", "حفظ نسخة في مجلد الفيديو", onCopyPhone)
+            ActionRow(Icons.Default.SdStorage, "نسخ إلى بطاقة الذاكرة", "اختيار مجلد الوجهة", onCopySd)
+            ActionRow(Icons.Default.DeleteOutline, "نقل إلى سلة الفيديو", "يمكن استعادته لاحقاً", onTrash, danger = true)
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit, danger: Boolean = false) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(CardRaised).combinedClickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = if (danger) Warning else Accent, modifier = Modifier.size(23.dp))
+        Spacer(Modifier.width(11.dp))
+        Column {
+            Text(title, color = if (danger) Warning else SoftText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            Text(subtitle, color = MutedText, fontSize = 9.sp)
+        }
+    }
+}
+
+@Composable
+private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, onLogs: () -> Unit) {
+    val speed by viewModel.speed.collectAsState()
+    val pitch by viewModel.pitch.collectAsState()
+    val skip by viewModel.skipSeconds.collectAsState()
+    val volume by viewModel.volume.collectAsState()
+    val audioOnly by viewModel.audioOnly.collectAsState()
+    val repeat by viewModel.repeat.collectAsState()
+    val sleepEnd by viewModel.sleepEndAt.collectAsState()
+    var skipText by remember(skip) { mutableStateOf(skip.toString()) }
+    var sleepText by remember { mutableStateOf("30") }
+
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = CardBg, contentColor = SoftText,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Accent) }) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).padding(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            Text("إعدادات الفيديو", color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            var speedDraft by remember(speed) { mutableFloatStateOf(speed) }
+            SettingGroup("سرعة التشغيل", Icons.Default.Speed) {
+                Text("${String.format(Locale.US, "%.2f", speedDraft)}×", color = Accent, fontSize = 13.sp)
+                Slider(value = speedDraft, onValueChange = { speedDraft = it }, onValueChangeFinished = { viewModel.setSpeed(speedDraft) }, valueRange = 0.5f..2f,
+                    colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Color(0xFF423858)))
+                Text("تغيير سرعة الفيديو مع إمكانية ضبط طبقة الصوت بشكل مستقل.", color = MutedText, fontSize = 10.sp)
+            }
+            var pitchDraft by remember(pitch) { mutableFloatStateOf(pitch.toFloat()) }
+            SettingGroup("طبقة الصوت", Icons.Default.Equalizer) {
+                Text("${pitchDraft.toInt()} نصف درجة", color = Accent, fontSize = 12.sp)
+                Slider(value = pitchDraft, onValueChange = { pitchDraft = it }, onValueChangeFinished = { viewModel.setPitch(pitchDraft.toInt()) }, valueRange = -6f..6f, steps = 11,
+                    colors = SliderDefaults.colors(thumbColor = AccentPink, activeTrackColor = AccentPink, inactiveTrackColor = Color(0xFF423858)))
+                Text("الطبقة مستقلة عن إعداد سرعة التشغيل.", color = MutedText, fontSize = 10.sp)
+            }
+            SettingGroup("مدة التقديم والرجوع", Icons.Default.FastForward) {
+                OutlinedTextField(value = skipText, onValueChange = { skipText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("الثواني") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Color(0xFF51436F), focusedTextColor = SoftText, unfocusedTextColor = SoftText))
+                Button(onClick = { viewModel.setSkipSeconds(skipText.toIntOrNull()?.coerceIn(1, 600) ?: skip) }, colors = ButtonDefaults.buttonColors(containerColor = CardRaised, contentColor = Accent)) { Text("حفظ مدة التقديم والرجوع") }
+            }
+            var volumeDraft by remember(volume) { mutableFloatStateOf(volume) }
+            SettingGroup("مستوى الصوت", Icons.Default.VolumeUp) {
+                Text("${(volumeDraft * 100).toInt()}%", color = Accent, fontSize = 12.sp)
+                Slider(value = volumeDraft, onValueChange = { volumeDraft = it }, onValueChangeFinished = { viewModel.setVolume(volumeDraft) }, valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Color(0xFF423858)))
+            }
+            SettingGroup("وضع السماعات", Icons.Default.Headphones) {
+                SettingSwitch("تشغيل الصوت في الخلفية", "إيقاف الصورة مع استمرار صوت الفيديو عند مغادرة الشاشة.", audioOnly, viewModel::setAudioOnly)
+            }
+            SettingGroup("تكرار الفيديو", Icons.Default.Repeat) {
+                SettingSwitch("تكرار المقطع الحالي", "إعادة الفيديو تلقائياً عند نهايته.", repeat, viewModel::setRepeat)
+            }
+            SettingGroup("مؤقت النوم", Icons.Default.Bedtime) {
+                OutlinedTextField(value = sleepText, onValueChange = { sleepText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("المدة بالدقائق") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Color(0xFF51436F), focusedTextColor = SoftText, unfocusedTextColor = SoftText))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { viewModel.setSleepTimer(sleepText.toIntOrNull()?.coerceIn(1, 1_440) ?: 30) }, colors = ButtonDefaults.buttonColors(containerColor = CardRaised, contentColor = Accent)) { Text("تشغيل المؤقت") }
+                    OutlinedButton(onClick = viewModel::cancelSleepTimer, colors = ButtonDefaults.outlinedButtonColors(contentColor = MutedText)) { Text("إلغاء") }
+                }
+                Text(if (sleepEnd > System.currentTimeMillis()) "المؤقت نشط حتى ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sleepEnd))}" else "المؤقت غير نشط", color = MutedText, fontSize = 10.sp)
+                Text("يُخفّض الصوت تدريجياً في الثواني الخمس الأخيرة ثم يوقف التشغيل.", color = MutedText, fontSize = 9.sp)
+            }
+            SettingGroup("صيانة المكتبة", Icons.Default.SettingsSuggest) {
+                Text("مطابقة بصمة محتوى الفيديو SHA‑256؛ لا يتم حذف الأصل، بل تنقل النسخ المتطابقة إلى السلة.", color = MutedText, fontSize = 10.sp)
+                OutlinedButton(onClick = viewModel::removeDuplicates, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)) {
+                    Icon(Icons.Default.FindReplace, null); Spacer(Modifier.width(6.dp)); Text("فحص الفيديوهات المكررة")
+                }
+            }
+            SettingGroup("التشخيص وسجل الأخطاء", Icons.Default.BugReport) {
+                Text("يُسجل التطبيق أخطاء التشغيل والفهرسة والأعطال المفاجئة محلياً.", color = MutedText, fontSize = 10.sp)
+                OutlinedButton(onClick = onLogs, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)) {
+                    Icon(Icons.Default.ReceiptLong, null); Spacer(Modifier.width(6.dp)); Text("فتح سجل الأخطاء")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingGroup(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardRaised).border(1.dp, Color(0xFF3A3152), RoundedCornerShape(16.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(title, color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+        content()
+    }
+}
+
+@Composable
+private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = MutedText, fontSize = 9.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = AccentPink))
+    }
+}
+
+@Composable
+private fun ErrorLogsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var log by remember { mutableStateOf(CrashLogger.read(context)) }
+    var enabled by remember { mutableStateOf(CrashLogger.enabled(context)) }
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "رجوع", tint = Accent) }
+            Text("سجل الأخطاء", color = SoftText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { log = CrashLogger.read(context) }) { Icon(Icons.Default.Refresh, "تحديث", tint = Accent) }
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardBg).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("التسجيل التلقائي", color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("يشمل الأعطال وأخطاء مشغل الفيديو", color = MutedText, fontSize = 9.sp)
+            }
+            Switch(checked = enabled, onCheckedChange = { enabled = it; CrashLogger.setEnabled(context, it) })
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, log) }
+                context.startActivity(Intent.createChooser(send, "مشاركة سجل الأخطاء"))
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)) { Icon(Icons.Default.Share, null); Text("مشاركة") }
+            OutlinedButton(onClick = { CrashLogger.clear(context); log = "" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Warning)) { Icon(Icons.Default.DeleteOutline, null); Text("مسح السجل") }
+        }
+        Spacer(Modifier.height(9.dp))
+        Text("آخر السجل المحفوظ محلياً", color = MutedText, fontSize = 10.sp)
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color(0xFF0C0A16)).padding(10.dp)) {
+            Text(log.ifBlank { "لا توجد أخطاء محفوظة." }, color = Color(0xFFD7D0E8), fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.verticalScroll(rememberScrollState()))
+        }
+    }
+}
+
+@Composable
+private fun VideoPlayerScreen(viewModel: VideoViewModel, onBack: () -> Unit, onSettings: () -> Unit) {
+    val controller by viewModel.controller.collectAsState()
+    val item by viewModel.currentVideo.collectAsState()
+    val position by viewModel.position.collectAsState()
+    val duration by viewModel.duration.collectAsState()
+    val playing by viewModel.isPlaying.collectAsState()
+    val repeat by viewModel.repeat.collectAsState()
+    val audioOnly by viewModel.audioOnly.collectAsState()
+    val skip by viewModel.skipSeconds.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+
+    var locked by rememberSaveable { mutableStateOf(false) }
+    var controlsVisible by rememberSaveable { mutableStateOf(true) }
+    var seekInProgress by remember { mutableStateOf(false) }
+    var slider by remember { mutableFloatStateOf(position.toFloat()) }
+    var rotation by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(position, seekInProgress) { if (!seekInProgress) slider = position.toFloat() }
+    LaunchedEffect(controlsVisible, locked, playing) {
+        if (controlsVisible && !locked && playing) { delay(4_500L); controlsVisible = false }
+    }
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) { delay(5_500L); viewModel.clearMessage() }
+    }
+    BackHandler { if (locked) { locked = false; controlsVisible = true } else onBack() }
+
+    DisposableEffect(activity) {
+        val oldOrientation = activity?.requestedOrientation
+        val window = activity?.window
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        insetsController?.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            if (oldOrientation != null) activity?.requestedOrientation = oldOrientation
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (!audioOnly) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx -> PlayerView(ctx).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    keepScreenOn = true
+                    player = controller
+                } },
+                update = { view -> if (view.player !== controller) view.player = controller }
+            )
+        } else {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(Icons.Default.Headphones, null, tint = Accent, modifier = Modifier.size(60.dp))
+                Text("وضع الاستماع الصوتي", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("الصورة متوقفة والصوت مستمر", color = MutedText, fontSize = 11.sp)
+            }
+        }
+
+        Box(Modifier.fillMaxSize().pointerInput(locked, skip) {
+            detectTapGestures(
+                onTap = { if (!locked) controlsVisible = !controlsVisible },
+                onDoubleTap = { offset ->
+                    if (offset.x < size.width * .45f) viewModel.seekBy(-skip)
+                    else if (offset.x > size.width * .55f) viewModel.seekBy(skip)
+                    if (!locked) controlsVisible = true
+                }
+            )
+        })
+
+        if (locked) {
+            Box(Modifier.align(Alignment.CenterEnd).width(34.dp).height(150.dp)
+                .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)).background(Color(0xBB151126))
+                .pointerInput(Unit) {
+                    var distance = 0f
+                    detectVerticalDragGestures(onDragStart = { distance = 0f },
+                        onVerticalDrag = { change, amount -> change.consume(); distance += amount },
+                        onDragEnd = { if (kotlin.math.abs(distance) > 55.dp.toPx()) { locked = false; controlsVisible = true } })
+                }, contentAlignment = Alignment.Center) {
+                Text("اسحب\nللفتح", color = Accent, textAlign = TextAlign.Center, fontSize = 9.sp)
+            }
+            Text("الشاشة مقفلة · النقر المزدوج للتقديم أو الرجوع", color = Accent, fontSize = 9.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 17.dp).clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xAA151126)).padding(horizontal = 12.dp, vertical = 7.dp))
+        } else if (controlsVisible) {
+            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xCC080611), Color.Transparent, Color.Transparent, Color(0xDD080611))))) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText) }
+                    Column(Modifier.weight(1f)) {
+                        Text(item?.title ?: "مشغل الفيديو", color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("NAGHAM VIDEO PLAYER", color = Accent, fontSize = 8.sp, letterSpacing = 1.sp)
+                    }
+                    IconButton(onClick = onSettings) { Icon(Icons.Default.Tune, "الإعدادات", tint = Accent) }
+                    IconButton(onClick = { locked = true; controlsVisible = false }) { Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink) }
+                }
+                Spacer(Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatTime(position), color = SoftText, fontSize = 10.sp)
+                        Text(formatTime(duration), color = SoftText, fontSize = 10.sp)
+                    }
+                    Slider(
+                        value = slider.coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
+                        onValueChange = { seekInProgress = true; slider = it },
+                        onValueChangeFinished = { viewModel.seekTo(slider.toLong()); seekInProgress = false },
+                        valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                        modifier = Modifier.fillMaxWidth().drawBehind {
+                            val y = size.height / 2f
+                            val fraction = if (duration > 0L) (slider / duration.toFloat()).coerceIn(0f, 1f) else 0f
+                            drawLine(Color(0xFF39314D), Offset(0f, y), Offset(size.width, y),
+                                strokeWidth = 7.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            if (fraction > 0f) {
+                                drawLine(Brush.horizontalGradient(listOf(Color(0xFFD8C8FF), Accent, AccentPink, Color(0xFF8B78D6))),
+                                    Offset(size.width, y), Offset(size.width * (1f - fraction), y),
+                                    strokeWidth = 7.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            }
+                        },
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFFEDE5FF), activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent)
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
+                        PlayerControl(Icons.Default.Replay10, "رجوع") { viewModel.seekBy(-skip) }
+                        PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل", large = true) { viewModel.togglePlayPause() }
+                        PlayerControl(Icons.Default.Forward10, "تقديم") { viewModel.seekBy(skip) }
+                        PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        PlayerControl(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار", active = repeat) { viewModel.toggleRepeat() }
+                        PlayerControl(Icons.Default.ScreenRotation, "تدوير") {
+                            rotation = (rotation + 1) % 3
+                            activity?.requestedOrientation = when (rotation) {
+                                1 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                                2 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            }
+                        }
+                        PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "السماعات", active = audioOnly) { viewModel.setAudioOnly(!audioOnly) }
+                        PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
+                    }
+                }
+            }
+        }
+        if (!message.isNullOrBlank()) {
+            Text(message!!, color = SoftText, fontSize = 10.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 50.dp, start = 18.dp, end = 18.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(Color(0xDD77284D)).padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun PlayerControl(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean = false,
+    large: Boolean = false,
+    onClick: () -> Unit
+) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, tint = if (active) AccentPink else SoftText, modifier = Modifier.size(if (large) 36.dp else 23.dp))
+            Text(label, color = if (active) AccentPink else MutedText, fontSize = 8.sp)
+        }
+    }
+}
+
+private fun android.content.Context.findActivity(): Activity? {
+    var current = this
+    while (current is android.content.ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
+private fun formatTime(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0L) / 1_000L
+    val h = seconds / 3_600L
+    val m = (seconds % 3_600L) / 60L
+    val s = seconds % 60L
+    return if (h > 0) String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun formatDate(seconds: Long): String = if (seconds <= 0L) "تاريخ غير معروف"
+    else SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(seconds * 1_000L))

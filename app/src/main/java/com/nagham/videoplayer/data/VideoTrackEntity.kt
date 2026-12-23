@@ -1,9 +1,9 @@
-package com.naghambest.hd.video.data
+package com.nagham.videoplayer.data
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "video_tracks")
+@Entity(tableName = "video_items")
 data class VideoTrackEntity(
     @PrimaryKey val uri: String,
     val title: String,

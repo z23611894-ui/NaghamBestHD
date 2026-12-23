@@ -222,7 +222,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
                     onOpenPlayer = { page = AppPage.PLAYER },
-                    onVideo = { context.startActivity(Intent(context, com.naghambest.hd.video.ui.VideoActivity::class.java)) }
+                    onVideo = { context.startActivity(Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)) }
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
