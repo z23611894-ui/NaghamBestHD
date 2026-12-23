@@ -83,6 +83,5 @@ dependencies {
 
 // LOCAL_MONITORING_LIBS
 dependencies {
-    implementation(files("libs/acra-core-5.14.2.aar"))
     implementation(files("libs/metrics-performance-1.0.0.aar"))
 }
