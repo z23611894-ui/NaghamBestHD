@@ -276,6 +276,9 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         val startPosition = savedPositionFor(track)
         val targetIndex = playable.indexOfFirst { it.uri == track.uri }
         if (targetIndex < 0) return
+        val windowStart = (targetIndex - 24).coerceAtLeast(0)
+        val windowItems = playable.drop(windowStart).take(56)
+        val windowIndex = targetIndex - windowStart
         val request = ++playRequestVersion
         playbackBuildJob?.cancel()
         playbackBuildJob = viewModelScope.launch {
@@ -287,11 +290,11 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }.getOrNull()
                 }
-                playable.map { item ->
+                windowItems.map { item ->
                     val metadata = MediaMetadata.Builder()
                         .setTitle(item.title)
                         .setArtist("نغم الأفضل")
-                        .apply { if (artworkUri != null) setArtworkUri(artworkUri) }
+                        .apply { if (item.uri == track.uri && artworkUri != null) setArtworkUri(artworkUri) }
                         .build()
                     MediaItem.Builder()
                         .setMediaId(item.uri)
@@ -310,7 +313,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                 .putString("last_track_uri", track.uri)
                 .putLong(LAST_POS_KEY, startPosition)
                 .apply()
-            controller.setMediaItems(mediaItems, targetIndex, startPosition)
+            controller.setMediaItems(mediaItems, windowIndex, startPosition)
             controller.prepare()
             controller.play()
         }

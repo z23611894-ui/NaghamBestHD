@@ -77,7 +77,7 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
-    private val _speed = MutableStateFlow(prefs.getFloat(KEY_SPEED, 1f).coerceIn(0.5f, 2f))
+    private val _speed = MutableStateFlow(prefs.getFloat(KEY_SPEED, 1f).coerceIn(0.5f, 4f))
     val speed: StateFlow<Float> = _speed.asStateFlow()
     private val _pitch = MutableStateFlow(prefs.getInt(KEY_PITCH, 0).coerceIn(-6, 6))
     val pitch: StateFlow<Int> = _pitch.asStateFlow()
@@ -164,8 +164,9 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         val selectedIndex = candidates.indexOfFirst { it.uri == item.uri }
         if (selectedIndex < 0) return
         activeQueue = candidates
-        val windowStart = (selectedIndex - 15).coerceAtLeast(0)
-        val bounded = candidates.drop(windowStart).take(60)
+        saveCurrentPosition()
+        val windowStart = (selectedIndex - 12).coerceAtLeast(0)
+        val bounded = candidates.drop(windowStart).take(36)
         val mediaIndex = selectedIndex - windowStart
         _currentVideo.value = item
         _lastVideoUri.value = item.uri
@@ -183,7 +184,7 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
                 val savedPosition = prefs.getLong("pos_${item.uri}", item.lastPositionMs).coerceAtLeast(0L)
                 val mediaItems = withContext(Dispatchers.Default) {
                     bounded.map { video ->
-                        val meta = MediaMetadata.Builder().setTitle(video.title).setArtist("Nagham Video").build()
+                        val meta = MediaMetadata.Builder().setTitle(video.title).build()
                         MediaItem.Builder().setMediaId(video.uri).setUri(Uri.parse(video.uri)).setMediaMetadata(meta).build()
                     }
                 }
@@ -294,7 +295,7 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSpeed(value: Float) {
-        _speed.value = value.coerceIn(0.5f, 2f); prefs.edit().putFloat(KEY_SPEED, _speed.value).apply(); applyPlaybackSettings()
+        _speed.value = value.coerceIn(0.5f, 4f); prefs.edit().putFloat(KEY_SPEED, _speed.value).apply(); applyPlaybackSettings()
     }
     fun resetSpeed() = setSpeed(1.0f)
     fun resetPitch() = setPitch(0)

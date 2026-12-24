@@ -32,6 +32,9 @@ class PlaybackService : MediaSessionService() {
     private var sleepEndsAt = 0L
     private var savedVolume = 1f
     private var headsetTapCount = 0
+    private var lastDbPositionUri: String? = null
+    private var lastDbPositionMs: Long = -1L
+    private var lastDbPositionAtMs: Long = 0L
     private val headsetTapAction = Runnable {
         when (headsetTapCount) {
             1 -> if (player.isPlaying) player.pause() else player.play()
@@ -198,7 +201,7 @@ class PlaybackService : MediaSessionService() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_SLEEP_END).apply()
     }
 
-    private fun persistPosition(mediaId: String, positionMs: Long, allowZero: Boolean = false): Job {
+    private fun persistPosition(mediaId: String, positionMs: Long, allowZero: Boolean = false, forceDatabase: Boolean = false): Job {
         val safe = positionMs.coerceAtLeast(0L)
         val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
         val prevSaved = prefs.getLong("pos_$mediaId", 0L)
@@ -215,6 +218,14 @@ class PlaybackService : MediaSessionService() {
                 .putLong("last_played_pos_ms", finalPos)
                 .apply()
         }
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        val shouldWriteDatabase = forceDatabase || allowZero || mediaId != lastDbPositionUri ||
+            kotlin.math.abs(finalPos - lastDbPositionMs) >= 12_000L || now - lastDbPositionAtMs >= 20_000L
+        if (!shouldWriteDatabase) return Job()
+        lastDbPositionUri = mediaId
+        lastDbPositionMs = finalPos
+        lastDbPositionAtMs = now
 
         return serviceScope.launch {
             runCatching {
@@ -247,9 +258,9 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun saveCurrentPosition(): Job? {
+    private fun saveCurrentPosition(forceDatabase: Boolean = false): Job? {
         val id = player.currentMediaItem?.mediaId ?: return null
-        return persistPosition(id, player.currentPosition)
+        return persistPosition(id, player.currentPosition, forceDatabase = forceDatabase)
     }
 
     private fun restorePosition(mediaId: String) {
@@ -276,13 +287,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        saveCurrentPosition()
+        saveCurrentPosition(forceDatabase = true)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        val finalSave = saveCurrentPosition()
+        val finalSave = saveCurrentPosition(forceDatabase = true)
         mediaSession?.run {
             player.release()
             release()

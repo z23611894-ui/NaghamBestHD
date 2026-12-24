@@ -165,6 +165,9 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val playbackQueue by produceState(initialValue = tracks, key1 = tracks, key2 = sortMode) {
         value = withContext(Dispatchers.Default) { sortedTracks(tracks, sortMode, "") }
     }
+    val visiblePlaybackQueue = remember(playbackQueue, showFavorites) {
+        if (showFavorites) playbackQueue.filter { it.isFavorite } else playbackQueue
+    }
     val libraryTracks by produceState(initialValue = tracks, key1 = playbackQueue, key2 = search) {
         if (search.isBlank()) {
             value = playbackQueue
@@ -236,13 +239,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSort = selectSort,
                     onSettings = { settingsOpen = true },
                     onImport = { importLauncher.launch(arrayOf("audio/*")) },
-                    onTrackClick = { selected -> viewModel.playTrack(selected, playbackQueue); page = AppPage.PLAYER },
+                    onTrackClick = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue); page = AppPage.PLAYER },
                     onDelete = viewModel::trashTrack,
                     onDuplicates = viewModel::removeDuplicates,
                     onTrash = { page = AppPage.TRASH },
                     onConverter = { page = AppPage.CONVERTER },
                     onResume = {
-                        current?.let { viewModel.playTrack(it, playbackQueue); page = AppPage.PLAYER }
+                        (current ?: lastSavedTrack)?.let { viewModel.playTrack(it, visiblePlaybackQueue); page = AppPage.PLAYER }
                     },
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
@@ -251,7 +254,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
-                    tracks = playbackQueue,
+                    tracks = visiblePlaybackQueue,
                     current = current,
                     libraryCount = tracks.size,
                     onLibrary = { page = AppPage.LIBRARY },
@@ -324,7 +327,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 tracks = playbackQueue,
                 currentUri = current?.uri,
                 onDismiss = { playlistOpen = false },
-                onSelect = { selected -> viewModel.playTrack(selected, playbackQueue) },
+                onSelect = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue) },
                 onFavorite = viewModel::toggleFavorite,
                 onRename = viewModel::renameTrack,
                 onDelete = viewModel::trashTrack
@@ -516,33 +519,7 @@ private fun LibraryScreen(
                 }
             }
         }
-        AudioVideoBottomNavigation(onVideo = onVideo, modifier = Modifier.align(Alignment.BottomCenter))
-        val resumeTrack = current ?: lastSavedTrack
-            if (resumeTrack != null && showMiniPlayer) {
-                ResumeCard(
-                    resumeTrack, onResume,
-                    Modifier.align(Alignment.BottomStart).navigationBarsPadding()
-                        .padding(start = 12.dp, bottom = 78.dp)
-                        .pointerInput(resumeTrack.uri) {
-                            var drag = 0f
-                            detectVerticalDragGestures(
-                                onVerticalDrag = { change, amount -> change.consume(); drag += amount },
-                                onDragEnd = {
-                                    if (drag < -32.dp.toPx()) onOpenPlayer()
-                                    else if (drag > 32.dp.toPx()) onHideMiniPlayer()
-                                    drag = 0f
-                                }
-                            )
-                        }
-                )
-            } else if (resumeTrack != null) {
-                IconButton(onClick = onShowMiniPlayer, modifier = Modifier.align(Alignment.BottomStart)
-                    .navigationBarsPadding().padding(start = 12.dp, bottom = 78.dp).size(48.dp)
-                    .clip(CircleShape).background(Color(0xFF1F2418))
-                    .border(1.5.dp, Color(0xFFD1D5DB), CircleShape)) {
-                    Icon(Icons.Default.History, "إظهار شريط المقطع الحالي", tint = Color(0xFFFEF3C7), modifier = Modifier.size(27.dp))
-                }
-            }
+        AudioVideoBottomNavigation(onVideo = onVideo, onResume = onResume, hasResume = current != null || lastSavedTrack != null, modifier = Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -1764,7 +1741,7 @@ private fun formatSize(bytes: Long): String = when {
 }
 
 @Composable
-private fun AudioVideoBottomNavigation(onVideo: () -> Unit, modifier: Modifier = Modifier) {
+private fun AudioVideoBottomNavigation(onVideo: () -> Unit, onResume: () -> Unit, hasResume: Boolean, modifier: Modifier = Modifier) {
     Row(
         modifier.fillMaxWidth().background(Color(0xFF090E17))
             .border(0.6.dp, Color(0xFF263248), RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp))
@@ -1775,6 +1752,13 @@ private fun AudioVideoBottomNavigation(onVideo: () -> Unit, modifier: Modifier =
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
             Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(19.dp))
             Text("الموسيقى", color = Champagne, fontSize = 9.sp)
+        }
+        if (hasResume) {
+            IconButton(onClick = onResume, modifier = Modifier.size(48.dp).clip(CircleShape)
+                .background(Color(0xFF1F2418))
+                .border(1.5.dp, Color(0xFFD1D5DB), CircleShape)) {
+                Icon(Icons.Default.History, "الانتقال إلى آخر مقطع صوتي", tint = Color(0xFFFEF3C7), modifier = Modifier.size(27.dp))
+            }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onVideo).padding(horizontal = 14.dp, vertical = 2.dp)) {
             Icon(Icons.Default.VideoLibrary, null, tint = TextMuted, modifier = Modifier.size(19.dp))

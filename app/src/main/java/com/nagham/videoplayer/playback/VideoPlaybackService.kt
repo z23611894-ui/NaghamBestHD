@@ -31,6 +31,7 @@ class VideoPlaybackService : MediaSessionService() {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var sleepEndAt = 0L
     private var originalVolume = 1f
+    @Volatile private var destroyStarted = false
 
     private val persistTask = object : Runnable {
         override fun run() {
@@ -69,7 +70,7 @@ class VideoPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build(), true)
-        val savedSpeed = prefs.getFloat(KEY_SPEED, 1f).coerceIn(0.5f, 2f)
+        val savedSpeed = prefs.getFloat(KEY_SPEED, 1f).coerceIn(0.5f, 4f)
         val savedPitch = prefs.getInt(KEY_PITCH, 0).coerceIn(-6, 6)
         val pitchFactor = Math.pow(2.0, savedPitch.toDouble() / 12.0).toFloat()
         player.setPlaybackParameters(PlaybackParameters(savedSpeed, pitchFactor))
@@ -201,11 +202,30 @@ class VideoPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (destroyStarted) {
+            super.onDestroy()
+            return
+        }
+        destroyStarted = true
         handler.removeCallbacksAndMessages(null)
-        val finalSave = persistPosition(true)
-        session?.run { player.release(); release() } ?: run { if (::player.isInitialized) player.release() }
+        val activePlayer = if (::player.isInitialized) player else null
+        val activeSession = session
         session = null
-        finalSave?.invokeOnCompletion { ioScope.cancel() } ?: ioScope.cancel()
+        val finalSave = runCatching { if (activePlayer != null) persistPosition(true) else null }.getOrNull()
+        // Do not block the service destruction callback on ExoPlayer's surface wait.
+        // Save preferences/DB first, then clear the surface and release on the player looper.
+        val releaseTask = Runnable {
+            runCatching { activePlayer?.pause() }
+            runCatching { activePlayer?.clearVideoSurface() }
+            runCatching { activeSession?.release() }
+            runCatching { activePlayer?.release() }
+            ioScope.cancel()
+        }
+        if (finalSave != null) {
+            finalSave.invokeOnCompletion { handler.post(releaseTask) }
+        } else {
+            handler.post(releaseTask)
+        }
         super.onDestroy()
     }
 
