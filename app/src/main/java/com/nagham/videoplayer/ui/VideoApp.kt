@@ -942,6 +942,8 @@ private fun VideoPlayerScreen(
     var rotation by rememberSaveable { mutableIntStateOf(0) }
     var gestureInfo by remember { mutableStateOf<String?>(null) }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
+    val speed by viewModel.speed.collectAsState()
+    val volume by viewModel.volume.collectAsState()
     val latestSpeed = rememberUpdatedState(speed)
     val latestVolume = rememberUpdatedState(volume)
     LaunchedEffect(position, seekInProgress) { if (!seekInProgress) slider = position.toFloat() }
