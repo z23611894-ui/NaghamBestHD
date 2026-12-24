@@ -1176,6 +1176,9 @@ private fun VideoPlayerScreen(
     }
 }
 
+}
+}
+
 @Composable
 private fun PlayerControl(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
