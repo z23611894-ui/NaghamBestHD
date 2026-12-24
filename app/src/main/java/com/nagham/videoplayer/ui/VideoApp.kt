@@ -1176,6 +1176,8 @@ private fun VideoPlayerScreen(
         }
     }
 }
+}
+}
 
 @Composable
 private fun PlayerControl(
@@ -1224,5 +1226,5 @@ private fun formatSize(bytes: Long): String = when {
 
 private fun formatDate(seconds: Long): String = if (seconds <= 0L) "تاريخ غير معروف"
     else SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(seconds * 1_000L))
-}
-}
+
+
