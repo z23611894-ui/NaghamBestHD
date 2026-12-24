@@ -152,20 +152,6 @@ fun VideoApp(viewModel: VideoViewModel) {
     }
 
     LaunchedEffect(message) {
-        if (gestureInfo != null) {
-            Column(Modifier.align(Alignment.Center).width(156.dp)
-                .clip(RoundedCornerShape(14.dp)).background(Color(0xDD171326))
-                .border(1.dp, Accent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(gestureInfo!!, color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0xFF453B5C))) {
-                    Box(Modifier.fillMaxWidth(gestureProgress.coerceIn(0.02f, 1f)).fillMaxHeight()
-                        .clip(CircleShape).background(Brush.horizontalGradient(listOf(Accent, AccentPink))))
-                }
-            }
-        }
         if (!message.isNullOrBlank()) {
             snackbar.showSnackbar(message!!)
             viewModel.clearMessage()
@@ -992,6 +978,20 @@ private fun VideoPlayerScreen(
                 update = { view -> if (view.player !== controller) view.player = controller; view.keepScreenOn = true },
                 onRelease = { view -> view.keepScreenOn = false; view.post { runCatching { view.player = null } } }
         ) // NAGHAM_PLAYER_VIEW_ALWAYS_MOUNTED
+        if (gestureInfo != null) {
+            Column(Modifier.align(Alignment.Center).width(156.dp)
+                .clip(RoundedCornerShape(14.dp)).background(Color(0xDD171326))
+                .border(1.dp, Accent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(gestureInfo!!, color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0xFF453B5C))) {
+                    Box(Modifier.fillMaxWidth(gestureProgress.coerceIn(0.02f, 1f)).fillMaxHeight()
+                        .clip(CircleShape).background(Brush.horizontalGradient(listOf(Accent, AccentPink))))
+                }
+            }
+        }
         if (audioOnly) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Icon(Icons.Default.Headphones, null, tint = Accent, modifier = Modifier.size(60.dp))
@@ -1171,15 +1171,10 @@ private fun VideoPlayerScreen(
             }
         if (!message.isNullOrBlank()) {
             Text(message!!, color = SoftText, fontSize = 10.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 50.dp, start = 18.dp, end = 18.dp)
+                modifier = Modifier.padding(top = 50.dp, start = 18.dp, end = 18.dp)
                     .clip(RoundedCornerShape(10.dp)).background(Color(0xDD77284D)).padding(horizontal = 12.dp, vertical = 8.dp))
         }
     }
-}
-
-}
-}
-
 }
 
 @Composable
@@ -1229,3 +1224,5 @@ private fun formatSize(bytes: Long): String = when {
 
 private fun formatDate(seconds: Long): String = if (seconds <= 0L) "تاريخ غير معروف"
     else SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(seconds * 1_000L))
+}
+}
