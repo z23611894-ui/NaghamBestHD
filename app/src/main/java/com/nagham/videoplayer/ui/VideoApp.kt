@@ -946,7 +946,7 @@ private fun VideoPlayerScreen(
     val skip by viewModel.skipSeconds.collectAsState()
     val message by viewModel.message.collectAsState()
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
+    val activity: Activity? = remember(context) { context.findActivity() }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var locked by rememberSaveable { mutableStateOf(false) }
@@ -955,6 +955,7 @@ private fun VideoPlayerScreen(
     var slider by remember { mutableFloatStateOf(position.toFloat()) }
     var rotation by rememberSaveable { mutableIntStateOf(0) }
     var gestureInfo by remember { mutableStateOf<String?>(null) }
+    var gestureProgress by remember { mutableFloatStateOf(0f) }
     val latestSpeed = rememberUpdatedState(speed)
     val latestVolume = rememberUpdatedState(volume)
     LaunchedEffect(position, seekInProgress) { if (!seekInProgress) slider = position.toFloat() }
@@ -1177,6 +1178,8 @@ private fun VideoPlayerScreen(
 }
 
 }
+}
+
 }
 
 @Composable
