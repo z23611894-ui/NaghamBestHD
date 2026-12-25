@@ -10,6 +10,7 @@ class NaghamApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.nagham.theme.NaghamPalette.load(this)
         // Install both handlers on the Application class actually declared in AndroidManifest.xml.
         // CrashLogger records fatal video/UI exceptions, then delegates to CrashHandler.
         CrashHandler.init(this)

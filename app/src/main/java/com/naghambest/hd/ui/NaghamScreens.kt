@@ -71,18 +71,20 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.nagham.theme.NaghamPalette
+import com.nagham.theme.NaghamThemePicker
 
-private val Obsidian = Color(0xFF030407)
-private val SurfaceDark = Color(0xFF0A0D15)
-private val CardDark = Color(0xFF0B0F18)
-private val Champagne = Color(0xFFF5DEB3)
-private val RoyalGold = Color(0xFFD4AF37)
-private val DeepGold = Color(0xFF997324)
-private val TextMain = Color(0xFFF1F5F9)
-private val TextMuted = Color(0xFFE8EDF5)
-private val Gem = Color(0xFF141A28)
-private val GemActive = Color(0xFF26324D)
-private val Danger = Color(0xFFFB7185)
+private val Obsidian: Color get() = NaghamPalette.background
+private val SurfaceDark: Color get() = NaghamPalette.surface
+private val CardDark: Color get() = NaghamPalette.card
+private val Champagne: Color get() = NaghamPalette.accent
+private val RoyalGold: Color get() = NaghamPalette.accentStrong
+private val DeepGold: Color get() = NaghamPalette.accentMuted
+private val TextMain: Color get() = NaghamPalette.text
+private val TextMuted: Color get() = NaghamPalette.muted
+private val Gem: Color get() = NaghamPalette.button
+private val GemActive: Color get() = NaghamPalette.buttonActive
+private val Danger: Color get() = NaghamPalette.danger
 
 private enum class AppPage { LIBRARY, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
 
@@ -128,17 +130,21 @@ private fun sortedTracks(source: List<AudioTrackEntity>, sort: SortMode, query: 
 
 @Composable
 fun NaghamTheme(content: @Composable () -> Unit) {
-    val scheme = darkColorScheme(
-        primary = Champagne,
-        onPrimary = Obsidian,
-        secondary = RoyalGold,
-        onSecondary = Obsidian,
-        background = Obsidian,
-        onBackground = TextMain,
-        surface = SurfaceDark,
-        onSurface = TextMain,
-        error = Danger
-    )
+    val scheme = if (NaghamPalette.mode == "light") {
+        lightColorScheme(
+            primary = Champagne, onPrimary = Color.White,
+            secondary = RoyalGold, onSecondary = Color.White,
+            background = Obsidian, onBackground = TextMain,
+            surface = SurfaceDark, onSurface = TextMain, error = Danger
+        )
+    } else {
+        darkColorScheme(
+            primary = Champagne, onPrimary = Obsidian,
+            secondary = RoyalGold, onSecondary = Obsidian,
+            background = Obsidian, onBackground = TextMain,
+            surface = SurfaceDark, onSurface = TextMain, error = Danger
+        )
+    }
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
@@ -238,7 +244,6 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSearch = { search = it },
                     onSort = selectSort,
                     onSettings = { settingsOpen = true },
-                    onImport = { importLauncher.launch(arrayOf("audio/*")) },
                     onTrackClick = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue); page = AppPage.PLAYER },
                     onDelete = viewModel::trashTrack,
                     onDuplicates = viewModel::removeDuplicates,
@@ -260,7 +265,6 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onLibrary = { page = AppPage.LIBRARY },
                     onSettings = { settingsOpen = true },
                     onPlaylist = { playlistOpen = true },
-                    onAdd = { importLauncher.launch(arrayOf("audio/*")) },
                     onArtwork = { artworkLauncher.launch("image/*") },
                     onTimeSettings = { settingsOpen = true }
                 )
@@ -445,7 +449,6 @@ private fun LibraryScreen(
     onSearch: (String) -> Unit,
     onSort: (SortMode) -> Unit,
     onSettings: () -> Unit,
-    onImport: () -> Unit,
     onTrackClick: (AudioTrackEntity) -> Unit,
     onDelete: (AudioTrackEntity) -> Unit,
     onDuplicates: () -> Unit,
@@ -472,7 +475,7 @@ private fun LibraryScreen(
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            LibraryTopBar(onSettings, onImport)
+            LibraryTopBar(onSettings)
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
             SearchField(search, onSearch)
             Row(
@@ -491,7 +494,7 @@ private fun LibraryScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
                 if (tracks.isEmpty()) {
-                    EmptyLibrary(onImport = onImport, modifier = Modifier.align(Alignment.Center))
+                    EmptyLibrary(modifier = Modifier.align(Alignment.Center))
                 } else {
                     LazyColumn(
                         state = listState,
@@ -524,7 +527,7 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryTopBar(onSettings: () -> Unit, onImport: () -> Unit) {
+private fun LibraryTopBar(onSettings: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -660,6 +663,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
         val ctx = androidx.compose.ui.platform.LocalContext.current
         var menuOpen by remember { mutableStateOf(false) }
         var renameOpen by remember { mutableStateOf(false) }
+        var deleteConfirm by remember { mutableStateOf(false) }
         var newName by remember(track.title) { mutableStateOf(track.title) }
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
@@ -700,7 +704,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                     leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = Danger) },
                     onClick = {
                         menuOpen = false
-                        onDelete()
+                        deleteConfirm = true
                     }
                 )
             }
@@ -733,6 +737,21 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                 }
             )
         }
+        if (deleteConfirm) {
+            AlertDialog(
+                onDismissRequest = { deleteConfirm = false },
+                title = { Text("تأكيد حذف المقطع", color = Champagne) },
+                text = { Text("سيتم نقل هذا المقطع إلى سلة المهملات. هل تريد المتابعة؟", color = TextMuted) },
+                confirmButton = {
+                    TextButton(onClick = { deleteConfirm = false; onDelete() }) {
+                        Text("نقل إلى السلة", color = Danger)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteConfirm = false }) { Text("إلغاء", color = TextMuted) }
+                }
+            )
+        }
     }
 }
 
@@ -761,30 +780,16 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
         }
     }
 
-    // Coalesce finger movement to at most one bounded scroll step every 40 ms.
-    // This avoids scheduling a remeasure for every raw pointer delta on long libraries.
-    LaunchedEffect(dragging, settleTarget, itemCount) {
+    // Follow the thumb's requested index directly; no two-item/40 ms throttle.
+    LaunchedEffect(dragging, requestedIndex, settleTarget, itemCount) {
         if (itemCount <= 0) return@LaunchedEffect
-        while (true) {
-            val target = if (dragging) requestedIndex else settleTarget
-            if (target < 0) break
-            val current = listState.firstVisibleItemIndex.coerceIn(0, itemCount - 1)
-            if (current == target) {
-                if (!dragging) {
-                    settleTarget = -1
-                    break
-                }
-                delay(40L)
-                continue
-            }
-            val step = (target - current).coerceIn(-2, 2)
-            listState.scrollToItem((current + step).coerceIn(0, itemCount - 1))
-            delay(40L)
-        }
+        val target = if (dragging) requestedIndex else settleTarget
+        if (target in 0 until itemCount) listState.scrollToItem(target)
+        if (!dragging) settleTarget = -1
     }
 
     Column(modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }, modifier = Modifier.size(23.dp)) {
+        IconButton(onClick = { scope.launch { if (itemCount > 0) listState.scrollToItem(0) } }, modifier = Modifier.size(23.dp)) {
             Icon(Icons.Default.KeyboardArrowUp, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
         }
         BoxWithConstraints(
@@ -816,7 +821,7 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
                     .border(1.dp, Champagne, RoundedCornerShape(7.dp))
             )
         }
-        IconButton(onClick = { scope.launch { if (itemCount > 0) listState.animateScrollToItem(itemCount - 1) } }, modifier = Modifier.size(23.dp)) {
+        IconButton(onClick = { scope.launch { if (itemCount > 0) listState.scrollToItem(itemCount - 1) } }, modifier = Modifier.size(23.dp)) {
             Icon(Icons.Default.KeyboardArrowDown, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
         }
     }
@@ -874,14 +879,12 @@ private fun SleepTimerBanner(endAt: Long, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun EmptyLibrary(onImport: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyLibrary(modifier: Modifier = Modifier) {
     Column(modifier.padding(25.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Default.LibraryMusic, null, tint = DeepGold, modifier = Modifier.size(64.dp))
         Spacer(Modifier.height(12.dp))
         Text("مكتبتك الصوتية جاهزة", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text("امنح إذن الوصول للصوتيات أو استورد ملفاتك يدوياً.", color = TextMuted, fontSize = 12.sp)
-        Spacer(Modifier.height(14.dp))
-        GoldButton("استيراد ملفات صوتية", Icons.Default.Add, onClick = onImport)
+        Text("امنح التطبيق إذن الوصول إلى ملفات الصوت في الهاتف لعرض مكتبتك تلقائياً.", color = TextMuted, fontSize = 12.sp)
     }
 }
 
@@ -894,7 +897,6 @@ private fun PlayerScreen(
     onLibrary: () -> Unit,
     onSettings: () -> Unit,
     onPlaylist: () -> Unit,
-    onAdd: () -> Unit,
     onArtwork: () -> Unit,
     onTimeSettings: () -> Unit
 ) {
@@ -908,7 +910,6 @@ private fun PlayerScreen(
     val artworkPath by viewModel.artworkPath.collectAsState()
     val skip by viewModel.skipSeconds.collectAsState()
     val context = LocalContext.current
-    val localView = LocalView.current
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, artworkPath) {
         value = artworkPath?.let { path ->
             withContext(Dispatchers.IO) {
@@ -918,7 +919,7 @@ private fun PlayerScreen(
     }
     var showTimeDrawer by rememberSaveable { mutableStateOf(false) }
     var showCoverDialog by rememberSaveable { mutableStateOf(false) }
-    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var sliderDragging by remember { mutableStateOf(false) }
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
     LaunchedEffect(position, sliderDragging) {
@@ -939,7 +940,6 @@ private fun PlayerScreen(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onAdd, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.AddCircleOutline, "إضافة صوتيات", tint = Champagne) }
             IconButton(onClick = onSettings, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain) }
         }
         Column(
@@ -1056,20 +1056,31 @@ private fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomPlayerAction(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "كتم الصوت", viewModel::toggleMute)
-                BottomPlayerAction(Icons.Default.DeleteOutline, "حذف المقطع", viewModel::deleteCurrentTrack)
+                BottomPlayerAction(Icons.Default.DeleteOutline, "حذف المقطع") { confirmDelete = true }
                 BottomPlayerAction(Icons.Default.QueueMusic, "قائمة المقاطع", onPlaylist)
                 BottomPlayerAction(Icons.Default.Settings, "الإعدادات", onSettings)
-                BottomPlayerAction(Icons.Default.Timer, "ضبط الوقت", { showTimeDrawer = !showTimeDrawer })
-                BottomPlayerAction(Icons.Default.Fullscreen, "ملء الشاشة") {
-                    fullscreen = !fullscreen
-                    val activityWindow = (localView.context as? android.app.Activity)?.window
-                    if (fullscreen) {
-                        activityWindow?.decorView?.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
-                    } else activityWindow?.decorView?.systemUiVisibility = 0
-                }
+                BottomPlayerAction(
+                    if (current?.isFavorite == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    if (current?.isFavorite == true) "إزالة المفضلة" else "إضافة للمفضلة"
+                ) { current?.let(viewModel::toggleFavorite) }
             }
             Spacer(Modifier.height(12.dp))
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("تأكيد حذف المقطع", color = Champagne) },
+            text = { Text("سيتم نقل المقطع الصوتي الحالي إلى سلة المهملات. هل تريد المتابعة؟", color = TextMuted) },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; viewModel.deleteCurrentTrack() }) {
+                    Text("نقل إلى السلة", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("إلغاء", color = TextMuted) }
+            }
+        )
     }
     if (showCoverDialog) {
         AlertDialog(
@@ -1230,6 +1241,14 @@ private fun SettingsSheet(
     val sleepEnd by viewModel.sleepEndsAt.collectAsState()
     val removingDuplicates by viewModel.isRemovingDuplicates.collectAsState()
     val context = LocalContext.current
+    var sleepNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(sleepEnd) {
+        while (sleepEnd > System.currentTimeMillis()) {
+            sleepNow = System.currentTimeMillis()
+            delay(1_000L)
+        }
+        sleepNow = System.currentTimeMillis()
+    }
     var skipInput by remember(skip) { mutableStateOf(skip.toString()) }
     var minutesInput by remember { mutableStateOf("30") }
     var deleteArmed by remember { mutableStateOf(false) }
@@ -1279,7 +1298,7 @@ private fun SettingsSheet(
             }
         }
 
-        SettingsSection("إدارة المكتبة", Icons.Default.LibraryMusic, initiallyExpanded = true) {
+        SettingsSection("إدارة المكتبة", Icons.Default.LibraryMusic) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("عدد الملفات في المكتبة", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text(libraryCount.toString(), color = Champagne, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1365,7 +1384,7 @@ private fun SettingsSheet(
             }
         }
 
-        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward, initiallyExpanded = true) {
+        SettingsSection("مدة التقديم والرجوع", Icons.Default.FastForward) {
             Text("حدد مقدار التقديم أو الرجوع عند استخدام الزرين أو أزرار السماعة.", color = TextMuted, fontSize = 10.sp)
             val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
             OutlinedTextField(
@@ -1393,7 +1412,7 @@ private fun SettingsSheet(
             Text("سيتم تطبيق القيمة نفسها على أزرار المشغل وأزرار السماعة.", color = TextMuted, fontSize = 10.sp)
         }
 
-        SettingsSection("مؤقت النوم", Icons.Default.Bedtime, initiallyExpanded = true) {
+        SettingsSection("مؤقت النوم", Icons.Default.Bedtime) {
             Text("أوقف التشغيل تلقائياً بعد المدة المحددة مع حفظ موضع المقطع الحالي.", color = TextMuted, fontSize = 10.sp)
             OutlinedTextField(
                 value = minutesInput,
@@ -1417,9 +1436,9 @@ private fun SettingsSheet(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)
                 ) { Text("إلغاء المؤقت", fontSize = 11.sp) }
             }
-            if (sleepEnd > System.currentTimeMillis()) {
+            if (sleepEnd > sleepNow) {
                 Text(
-                    "المؤقت نشط · المتبقي ${formatTime((sleepEnd - System.currentTimeMillis()).coerceAtLeast(0L))}",
+                    "المؤقت نشط · المتبقي ${formatTime((sleepEnd - sleepNow).coerceAtLeast(0L))}",
                     color = Champagne, fontSize = 11.sp
                 )
             } else {
@@ -1454,6 +1473,8 @@ private fun SettingsSheet(
         }
 
         SettingsSection("المظهر والألوان الفاخرة", Icons.Default.Palette) {
+            Text("اختر لون واجهة التطبيق؛ يتغير شكل قوائم الموسيقى والفيديو فوراً.", color = TextMuted, fontSize = 10.sp)
+            NaghamThemePicker()
             Text("معاينة لوحة الألوان المعدنية الملكية وتدرجات الزجاج والشرائط المتقزحة.", color = TextMuted, fontSize = 10.sp)
             OutlinedButton(
                 onClick = onOpenColorPreview,
@@ -1745,24 +1766,46 @@ private fun AudioVideoBottomNavigation(onVideo: () -> Unit, onResume: () -> Unit
     Row(
         modifier.fillMaxWidth().background(Color(0xFF090E17))
             .border(0.6.dp, Color(0xFF263248), RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp))
-            .navigationBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+            .navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
-            Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(19.dp))
-            Text("الموسيقى", color = Champagne, fontSize = 9.sp)
-        }
-        if (hasResume) {
-            IconButton(onClick = onResume, modifier = Modifier.size(48.dp).clip(CircleShape)
-                .background(Color(0xFF1F2418))
-                .border(1.5.dp, Color(0xFFD1D5DB), CircleShape)) {
-                Icon(Icons.Default.History, "الانتقال إلى آخر مقطع صوتي", tint = Color(0xFFFEF3C7), modifier = Modifier.size(27.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 2.dp)) {
+                Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(20.dp))
+                Text("الموسيقى", color = Champagne, fontSize = 9.sp)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onVideo).padding(vertical = 2.dp)) {
+                Icon(Icons.Default.VideoLibrary, null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                Text("الفيديو", color = TextMuted, fontSize = 9.sp)
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onVideo).padding(horizontal = 14.dp, vertical = 2.dp)) {
-            Icon(Icons.Default.VideoLibrary, null, tint = TextMuted, modifier = Modifier.size(19.dp))
-            Text("الفيديو", color = TextMuted, fontSize = 9.sp)
+        if (hasResume) {
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                onClick = onResume,
+                modifier = Modifier.weight(1f).height(49.dp),
+                color = Color(0xFF1F2418),
+                contentColor = Champagne,
+                shape = RoundedCornerShape(13.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD1D5DB))
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.History, "آخر مقطع صوتي", modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("آخر مقطع صوتي", color = Champagne, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("متابعة الاستماع", color = TextMuted, fontSize = 9.sp, maxLines = 1)
+                    }
+                    Icon(Icons.Default.PlayArrow, "متابعة", modifier = Modifier.size(20.dp))
+                }
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
         }
     }
 }

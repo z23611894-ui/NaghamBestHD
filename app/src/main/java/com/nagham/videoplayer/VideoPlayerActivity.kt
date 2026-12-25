@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import com.nagham.videoplayer.ui.VideoApp
+import com.nagham.theme.NaghamPalette
+import androidx.compose.material3.lightColorScheme
 
 class VideoPlayerActivity : ComponentActivity() {
     private lateinit var viewModel: VideoViewModel
@@ -24,17 +26,31 @@ class VideoPlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         viewModel = ViewModelProvider(this)[VideoViewModel::class.java]
         setContent {
-            val scheme = darkColorScheme(
-                primary = Color(0xFFB89CFF),
-                onPrimary = Color(0xFF170E2A),
-                secondary = Color(0xFFFF79C6),
-                onSecondary = Color(0xFF260A1D),
-                background = Color(0xFF080611),
-                surface = Color(0xFF111021),
-                surfaceVariant = Color(0xFF211D35),
-                onSurface = Color(0xFFF5F0FF),
-                onSurfaceVariant = Color(0xFFB8B1CC)
-            )
+            val scheme = if (NaghamPalette.mode == "light") {
+                lightColorScheme(
+                    primary = NaghamPalette.accent,
+                    onPrimary = Color.White,
+                    secondary = NaghamPalette.accentAlt,
+                    onSecondary = Color.White,
+                    background = NaghamPalette.background,
+                    surface = NaghamPalette.surface,
+                    surfaceVariant = NaghamPalette.card,
+                    onSurface = NaghamPalette.text,
+                    onSurfaceVariant = NaghamPalette.muted
+                )
+            } else {
+                darkColorScheme(
+                    primary = NaghamPalette.accent,
+                    onPrimary = NaghamPalette.background,
+                    secondary = NaghamPalette.accentAlt,
+                    onSecondary = NaghamPalette.background,
+                    background = NaghamPalette.background,
+                    surface = NaghamPalette.surface,
+                    surfaceVariant = NaghamPalette.card,
+                    onSurface = NaghamPalette.text,
+                    onSurfaceVariant = NaghamPalette.muted
+                )
+            }
             MaterialTheme(colorScheme = scheme) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     VideoApp(viewModel)

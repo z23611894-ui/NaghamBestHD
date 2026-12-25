@@ -80,15 +80,17 @@ import java.util.Locale
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.alpha
 import kotlinx.coroutines.launch
+import com.nagham.theme.NaghamPalette
+import com.nagham.theme.NaghamThemePicker
 
-private val PageBg = Color(0xFF080611)
-private val CardBg = Color(0xFF141126)
-private val CardRaised = Color(0xFF211B39)
-private val Accent = Color(0xFFB69CFF)
-private val AccentPink = Color(0xFFF178C8)
-private val SoftText = Color(0xFFF5F1FF)
-private val MutedText = Color(0xFFE5E1EE)
-private val Warning = Color(0xFFFF8297)
+private val PageBg: Color get() = NaghamPalette.background
+private val CardBg: Color get() = NaghamPalette.surface
+private val CardRaised: Color get() = NaghamPalette.card
+private val Accent: Color get() = NaghamPalette.accent
+private val AccentPink: Color get() = NaghamPalette.accentAlt
+private val SoftText: Color get() = NaghamPalette.text
+private val MutedText: Color get() = NaghamPalette.muted
+private val Warning: Color get() = NaghamPalette.danger
 
 private val videoThumbCache = object : LruCache<String, Bitmap>(6 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -122,16 +124,6 @@ fun VideoApp(viewModel: VideoViewModel) {
     var pendingActions by remember { mutableStateOf<List<VideoTrackEntity>?>(null) }
     var pendingSdItems by remember { mutableStateOf<List<VideoTrackEntity>>(emptyList()) }
 
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            uris.forEach { uri ->
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            }
-            viewModel.importVideos(uris)
-        }
-    }
     val sdLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && pendingSdItems.isNotEmpty()) {
             runCatching {
@@ -209,9 +201,6 @@ fun VideoApp(viewModel: VideoViewModel) {
                         }
                         IconButton(onClick = { viewModel.scanLibrary(force = true) }, enabled = !busy) {
                             Icon(Icons.Default.Refresh, "تحديث المكتبة", tint = Accent)
-                        }
-                        IconButton(onClick = { importLauncher.launch(arrayOf("video/*")) }) {
-                            Icon(Icons.Default.AddToPhotos, "إضافة فيديو", tint = AccentPink)
                         }
                         IconButton(onClick = { settingsOpen = true }) {
                             Icon(Icons.Default.Tune, "إعدادات الفيديو", tint = SoftText)
@@ -370,7 +359,7 @@ fun VideoApp(viewModel: VideoViewModel) {
                         }
                         if (filteredVideos.isEmpty()) EmptyState(
                             if (videos.isEmpty()) "مكتبة الفيديو فارغة" else "لا توجد نتائج",
-                            if (videos.isEmpty()) "ابدأ بفحص الجهاز أو أضف فيديوهات من منتقي الملفات." else "جرّب كلمة بحث أخرى."
+                            if (videos.isEmpty()) "امنح التطبيق إذن الوصول إلى الفيديوهات، ثم اضغط تحديث المكتبة لإعادة الفحص." else "جرّب كلمة بحث أخرى."
                         ) else VideoList(
                             list = filteredVideos,
                             state = mainVideoListState,
@@ -447,17 +436,20 @@ private fun VideoList(
         }
     }
     if (gridView) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(1),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 5.dp, bottom = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            gridItems(list, key = { it.uri }) { item ->
-                VideoGridCard(item, onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, "اختيار فيديو: ${item.title}"); onOpen(item) }, onActions = { onActions(item) })
+        Box(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(1),
+                modifier = Modifier.fillMaxSize().padding(end = 14.dp),
+                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 5.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                gridItems(list, key = { it.uri }) { item ->
+                    VideoGridCard(item, onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, "اختيار فيديو: ${item.title}"); onOpen(item) }, onActions = { onActions(item) })
+                }
             }
+            VideoGridFastScroller(gridState, list.size, Modifier.align(Alignment.CenterEnd))
         }
         return
     }
@@ -502,6 +494,56 @@ private fun VideoFastScroller(state: LazyListState, itemCount: Int, modifier: Mo
         })
         Box(Modifier.align(Alignment.Center).fillMaxHeight().width(2.dp).clip(CircleShape).background(Color(0x665C5474)))
         Box(Modifier.align(Alignment.TopCenter).offset(y = (maxHeight - thumbHeight) * progress)
+            .width(5.dp).height(thumbHeight).clip(CircleShape).background(AccentPink))
+    }
+}
+
+@Composable
+private fun VideoGridFastScroller(
+    state: androidx.compose.foundation.lazy.grid.LazyGridState,
+    itemCount: Int,
+    modifier: Modifier = Modifier
+) {
+    if (itemCount < 2) return
+    var dragFraction by remember(state, itemCount) { mutableFloatStateOf(0f) }
+    var dragging by remember(state, itemCount) { mutableStateOf(false) }
+    var requestedIndex by remember(state, itemCount) { mutableIntStateOf(-1) }
+    val progress by remember(state, itemCount) {
+        derivedStateOf {
+            val visible = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+            val lastStart = (itemCount - visible).coerceAtLeast(1)
+            (state.firstVisibleItemIndex.toFloat() / lastStart.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    val visibleFraction by remember(state, itemCount) {
+        derivedStateOf {
+            (state.layoutInfo.visibleItemsInfo.size.toFloat() / itemCount.toFloat()).coerceIn(0.08f, 0.40f)
+        }
+    }
+    LaunchedEffect(requestedIndex, itemCount) {
+        if (requestedIndex in 0 until itemCount) state.scrollToItem(requestedIndex)
+    }
+    BoxWithConstraints(modifier.fillMaxHeight().width(18.dp)) {
+        val thumbHeight = (maxHeight * visibleFraction).coerceIn(minOf(28.dp, maxHeight), maxHeight)
+        Box(Modifier.fillMaxSize().pointerInput(state, itemCount) {
+            detectVerticalDragGestures(
+                onDragStart = { point ->
+                    dragging = true
+                    dragFraction = (point.y / size.height.toFloat()).coerceIn(0f, 1f)
+                    requestedIndex = ((itemCount - 1) * dragFraction).toInt().coerceIn(0, itemCount - 1)
+                },
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    dragFraction = (dragFraction + dragAmount / size.height.toFloat()).coerceIn(0f, 1f)
+                    requestedIndex = ((itemCount - 1) * dragFraction).toInt().coerceIn(0, itemCount - 1)
+                },
+                onDragEnd = { dragging = false },
+                onDragCancel = { dragging = false }
+            )
+        })
+        Box(Modifier.align(Alignment.Center).fillMaxHeight().width(2.dp).clip(CircleShape).background(Color(0x665C5474)))
+        val thumbProgress = if (dragging) dragFraction else progress
+        Box(Modifier.align(Alignment.TopCenter).offset(y = (maxHeight - thumbHeight) * thumbProgress)
             .width(5.dp).height(thumbHeight).clip(CircleShape).background(AccentPink))
     }
 }
@@ -686,6 +728,14 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
     val audioOnly by viewModel.audioOnly.collectAsState()
     val repeat by viewModel.repeat.collectAsState()
     val sleepEnd by viewModel.sleepEndAt.collectAsState()
+    var sleepNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(sleepEnd) {
+        while (sleepEnd > System.currentTimeMillis()) {
+            sleepNow = System.currentTimeMillis()
+            delay(1_000L)
+        }
+        sleepNow = System.currentTimeMillis()
+    }
     var skipText by remember(skip) { mutableStateOf(skip.toString()) }
     var sleepText by remember { mutableStateOf("30") }
 
@@ -743,8 +793,12 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
                     Button(onClick = { viewModel.setSleepTimer(sleepText.toIntOrNull()?.coerceIn(1, 1_440) ?: 30) }, colors = ButtonDefaults.buttonColors(containerColor = CardRaised, contentColor = Accent)) { Text("تشغيل المؤقت") }
                     OutlinedButton(onClick = viewModel::cancelSleepTimer, colors = ButtonDefaults.outlinedButtonColors(contentColor = MutedText)) { Text("إلغاء") }
                 }
-                Text(if (sleepEnd > System.currentTimeMillis()) "المؤقت نشط حتى ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sleepEnd))}" else "المؤقت غير نشط", color = MutedText, fontSize = 10.sp)
+                Text(if (sleepEnd > sleepNow) "مؤقت النوم مفعل · المتبقي ${formatTime((sleepEnd - sleepNow).coerceAtLeast(0L))}" else "المؤقت غير نشط", color = MutedText, fontSize = 10.sp)
                 Text("يُخفّض الصوت تدريجياً في الثواني الخمس الأخيرة ثم يوقف التشغيل.", color = MutedText, fontSize = 9.sp)
+            }
+            SettingGroup("المظهر والألوان", Icons.Default.Palette) {
+                Text("اختر اللون الذي يطبق فوراً على قوائم ومشغلات الموسيقى والفيديو.", color = MutedText, fontSize = 10.sp)
+                NaghamThemePicker()
             }
             SettingGroup("صيانة المكتبة", Icons.Default.SettingsSuggest) {
                 Text("مطابقة بصمة محتوى الفيديو SHA‑256؛ لا يتم حذف الأصل، بل تنقل النسخ المتطابقة إلى السلة.", color = MutedText, fontSize = 10.sp)
@@ -940,7 +994,10 @@ private fun VideoPlayerScreen(
     var seekInProgress by remember { mutableStateOf(false) }
     var slider by remember { mutableFloatStateOf(position.toFloat()) }
     var rotation by rememberSaveable { mutableIntStateOf(0) }
+    var resizeMode by rememberSaveable { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var resizeMenuOpen by remember { mutableStateOf(false) }
     var gestureInfo by remember { mutableStateOf<String?>(null) }
+    var gestureActive by remember { mutableStateOf(false) }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
     val speed by viewModel.speed.collectAsState()
     val volume by viewModel.volume.collectAsState()
@@ -953,8 +1010,8 @@ private fun VideoPlayerScreen(
     LaunchedEffect(message) {
         if (!message.isNullOrBlank()) { delay(5_500L); viewModel.clearMessage() }
     }
-    LaunchedEffect(gestureInfo) {
-        if (gestureInfo != null) { delay(900L); gestureInfo = null }
+    LaunchedEffect(gestureInfo, gestureActive) {
+        if (gestureInfo != null && !gestureActive) { delay(900L); gestureInfo = null }
     }
     BackHandler(enabled = !playlistOpen) { if (locked) { locked = false; controlsVisible = true } else onBack() }
 
@@ -977,7 +1034,7 @@ private fun VideoPlayerScreen(
         AndroidView(
                 modifier = Modifier.fillMaxSize().alpha(if (audioOnly) 0f else 1f),
                 factory = { ctx -> android.view.LayoutInflater.from(ctx).inflate(com.naghambest.hd.R.layout.nagham_video_player_view, null, false) as PlayerView },
-                update = { view -> if (view.player !== controller) view.player = controller; view.keepScreenOn = true },
+                update = { view -> if (view.player !== controller) view.player = controller; view.keepScreenOn = true; view.resizeMode = resizeMode },
                 onRelease = { view -> view.keepScreenOn = false; view.post { runCatching { view.player = null } } }
         ) // NAGHAM_PLAYER_VIEW_ALWAYS_MOUNTED
         if (gestureInfo != null) {
@@ -1015,52 +1072,34 @@ private fun VideoPlayerScreen(
             }
             .pointerInput(locked, activity) {
                 if (!locked) {
-                    var mode = "speed"
-                    var originalSpeed = latestSpeed.value
-                    var activeSpeed = latestSpeed.value
+                    var mode = "none"
                     var activeVolume = latestVolume.value
                     var brightness = activity?.window?.attributes?.screenBrightness
                         ?.takeIf { it >= 0f } ?: 0.5f
-                    detectDragGesturesAfterLongPress(
+                    detectVerticalDragGestures(
                         onDragStart = { offset ->
-                            mode = when {
-                                offset.x < size.width * 0.34f -> "volume"
-                                offset.x > size.width * 0.66f -> "brightness"
-                                else -> "speed"
-                            }
-                            when (mode) {
-                                "speed" -> {
-                                    originalSpeed = latestSpeed.value
-                                    activeSpeed = 2f
-                                    viewModel.setSpeed(activeSpeed)
-                                    gestureProgress = ((activeSpeed - 0.5f) / 3.5f).coerceIn(0f, 1f)
-                                    gestureInfo = "سرعة مؤقتة ×${String.format(Locale.US, "%.2f", activeSpeed)}"
-                                }
-                                "volume" -> {
-                                    activeVolume = latestVolume.value
-                                    gestureProgress = activeVolume
-                                    gestureInfo = "الصوت ${ (activeVolume * 100).toInt() }%"
-                                }
-                                else -> { gestureProgress = brightness; gestureInfo = "السطوع ${(brightness * 100).toInt()}%" }
+                            mode = if (offset.x < size.width * 0.5f) "volume" else "brightness"
+                            gestureActive = true
+                            if (mode == "volume") {
+                                activeVolume = latestVolume.value
+                                gestureProgress = activeVolume
+                                gestureInfo = "الصوت ${(activeVolume * 100).toInt()}%"
+                            } else {
+                                gestureProgress = brightness
+                                gestureInfo = "السطوع ${(brightness * 100).toInt()}%"
                             }
                         },
-                        onDrag = { change, dragAmount ->
+                        onVerticalDrag = { change, dragAmount ->
                             change.consume()
                             when (mode) {
-                                "speed" -> {
-                                    activeSpeed = (activeSpeed + dragAmount.x / size.width.toFloat() * 2.5f).coerceIn(0.5f, 4f)
-                                    viewModel.setSpeed(activeSpeed)
-                                    gestureProgress = ((activeSpeed - 0.5f) / 3.5f).coerceIn(0f, 1f)
-                                    gestureInfo = "السرعة ×${String.format(Locale.US, "%.2f", activeSpeed)}"
-                                }
                                 "volume" -> {
-                                    activeVolume = (activeVolume - dragAmount.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                    activeVolume = (activeVolume - dragAmount / size.height.toFloat()).coerceIn(0f, 1f)
                                     viewModel.setVolume(activeVolume)
                                     gestureProgress = activeVolume
                                     gestureInfo = "الصوت ${(activeVolume * 100).toInt()}%"
                                 }
-                                else -> {
-                                    brightness = (brightness - dragAmount.y / size.height.toFloat()).coerceIn(0.03f, 1f)
+                                "brightness" -> {
+                                    brightness = (brightness - dragAmount / size.height.toFloat()).coerceIn(0.03f, 1f)
                                     activity?.window?.let { window ->
                                         val attrs = window.attributes
                                         attrs.screenBrightness = brightness
@@ -1071,12 +1110,39 @@ private fun VideoPlayerScreen(
                                 }
                             }
                         },
+                        onDragEnd = { gestureActive = false; gestureInfo = null },
+                        onDragCancel = { gestureActive = false; gestureInfo = null }
+                    )
+                }
+            }
+            .pointerInput(locked) {
+                if (!locked) {
+                    var originalSpeed = latestSpeed.value
+                    var activeSpeed = latestSpeed.value
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            originalSpeed = latestSpeed.value
+                            activeSpeed = originalSpeed.coerceAtLeast(2f)
+                            viewModel.setSpeed(activeSpeed)
+                            gestureActive = true
+                            gestureProgress = ((activeSpeed - 0.5f) / 3.5f).coerceIn(0f, 1f)
+                            gestureInfo = "سرعة مؤقتة ×${String.format(Locale.US, "%.2f", activeSpeed)}"
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            activeSpeed = (activeSpeed + dragAmount.x / size.width.toFloat() * 2.5f).coerceIn(0.5f, 4f)
+                            viewModel.setSpeed(activeSpeed)
+                            gestureProgress = ((activeSpeed - 0.5f) / 3.5f).coerceIn(0f, 1f)
+                            gestureInfo = "السرعة ×${String.format(Locale.US, "%.2f", activeSpeed)}"
+                        },
                         onDragEnd = {
-                            if (mode == "speed") viewModel.setSpeed(originalSpeed)
+                            viewModel.setSpeed(originalSpeed)
+                            gestureActive = false
                             gestureInfo = null
                         },
                         onDragCancel = {
-                            if (mode == "speed") viewModel.setSpeed(originalSpeed)
+                            viewModel.setSpeed(originalSpeed)
+                            gestureActive = false
                             gestureInfo = null
                         }
                     )
@@ -1099,15 +1165,37 @@ private fun VideoPlayerScreen(
                     .background(Color(0xAA151126)).padding(horizontal = 12.dp, vertical = 7.dp))
         } else if (controlsVisible) {
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xCC080611), Color.Transparent, Color.Transparent, Color(0xDD080611))))) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText) }
-                    Column(Modifier.weight(1f)) {
-                        Text(item?.title ?: "مشغل الفيديو", color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("NAGHAM VIDEO PLAYER", color = Accent, fontSize = 8.sp, letterSpacing = 1.sp)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText)
                     }
-                    IconButton(onClick = onOpenPlaylist) { Icon(Icons.Default.PlaylistPlay, "قائمة الفيديوهات", tint = AccentPink) }
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Tune, "الإعدادات", tint = Accent) }
-                    IconButton(onClick = { locked = true; controlsVisible = false }) { Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink) }
+                    IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(34.dp)) {
+                        Icon(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار المقطع", tint = if (repeat) AccentPink else SoftText)
+                    }
+                    IconButton(onClick = { viewModel.setAudioOnly(!audioOnly) }, modifier = Modifier.size(34.dp)) {
+                        Icon(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "تشغيل الصوت فقط", tint = if (audioOnly) AccentPink else SoftText)
+                    }
+                    Box {
+                        IconButton(onClick = { resizeMenuOpen = true }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.AspectRatio, "نمط حجم الفيديو", tint = Accent)
+                        }
+                        DropdownMenu(expanded = resizeMenuOpen, onDismissRequest = { resizeMenuOpen = false }) {
+                            DropdownMenuItem(text = { Text("ملاءمة الفيديو") }, onClick = { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; resizeMenuOpen = false })
+                            DropdownMenuItem(text = { Text("ملء الشاشة مع القص") }, onClick = { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; resizeMenuOpen = false })
+                            DropdownMenuItem(text = { Text("تمديد لملء الإطار") }, onClick = { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL; resizeMenuOpen = false })
+                            DropdownMenuItem(text = { Text("تثبيت الارتفاع") }, onClick = { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT; resizeMenuOpen = false })
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onOpenPlaylist, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.PlaylistPlay, "قائمة الفيديوهات", tint = AccentPink)
+                    }
+                    IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Tune, "الإعدادات", tint = Accent)
+                    }
+                    IconButton(onClick = { locked = true; controlsVisible = false }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink)
+                    }
                 }
                 Spacer(Modifier.weight(1f))
             Column(
@@ -1160,14 +1248,12 @@ private fun VideoPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "صوت", active = audioOnly) { viewModel.setAudioOnly(!audioOnly) }
                     PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
                     PlayerControl(Icons.Default.Replay10, "رجوع") { viewModel.seekBy(-skip) }
                     PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل",
                         large = true) { viewModel.togglePlayPause() }
                     PlayerControl(Icons.Default.Forward10, "تقديم") { viewModel.seekBy(skip) }
                     PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
-                    PlayerControl(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار", active = repeat) { viewModel.toggleRepeat() }
                     PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
                 }
             }
