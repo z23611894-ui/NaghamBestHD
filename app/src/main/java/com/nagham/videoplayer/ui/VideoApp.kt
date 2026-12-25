@@ -994,6 +994,7 @@ private fun ErrorLogsScreen(onBack: () -> Unit) {
             }
         }
     }
+}
 
 private fun videoDiagnosticEntries(raw: String): List<String> {
     val result = mutableListOf<String>()
