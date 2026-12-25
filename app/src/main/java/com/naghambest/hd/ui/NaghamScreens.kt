@@ -24,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
@@ -120,7 +121,7 @@ private val audioArtworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
 private val audioArtworkMisses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
 
-private enum class AppPage { LIBRARY, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
+private enum class AppPage { LIBRARY, SUMMARIES, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
 
 private enum class SortMode(val title: String, val key: Int) {
     NEWEST_DEVICE("الأحدث تنزيلاً على الهاتف", 0),
@@ -262,9 +263,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             when (page) {
                 AppPage.LIBRARY -> LibraryScreen(
                     listState = libraryListState,
-                    tracks = if (showFavorites) libraryTracks.filter { it.isFavorite } else libraryTracks,
-                    allCount = tracks.size,
-                    favoriteCount = tracks.count { it.isFavorite },
+                    tracks = libraryTracks.filter {
+                        it.durationMs < 3_600_000L && (!showFavorites || it.isFavorite)
+                    },
+                    allCount = tracks.count { it.durationMs < 3_600_000L },
+                    favoriteCount = tracks.count {
+                        it.durationMs < 3_600_000L && it.isFavorite
+                    },
                     showFavorites = showFavorites,
                     onToggleFavorites = { showFavorites = !showFavorites },
                     onFavorite = viewModel::toggleFavorite,
@@ -290,7 +295,23 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
                     onOpenPlayer = { page = AppPage.PLAYER },
-                    onVideo = { context.startActivity(Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)) }
+                    onVideo = { context.startActivity(Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)) },
+                    onSummaries = { page = AppPage.SUMMARIES }
+                )
+                AppPage.SUMMARIES -> SummaryScreen(
+                    listState = rememberLazyListState(),
+                    tracks = libraryTracks.filter {
+                        it.durationMs >= 3_600_000L && (!showFavorites || it.isFavorite)
+                    },
+                    current = current,
+                    onBack = { page = AppPage.LIBRARY },
+                    onTrackClick = { selected ->
+                        viewModel.playTrack(selected, playbackQueue)
+                        page = AppPage.PLAYER
+                    },
+                    onDelete = viewModel::trashTrack,
+                    onFavorite = viewModel::toggleFavorite,
+                    onRename = viewModel::renameTrack
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
@@ -494,7 +515,8 @@ private fun LibraryScreen(
     sleepEndsAt: Long,
     onCancelSleep: () -> Unit,
     onOpenPlayer: () -> Unit,
-    onVideo: () -> Unit
+    onVideo: () -> Unit,
+    onSummaries: () -> Unit
 ) {
     val context = LocalContext.current
     LaunchedEffect(listState, tracks) {
@@ -511,28 +533,20 @@ private fun LibraryScreen(
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            LibraryTopBar(onSettings)
+            LibraryActionStrip(
+                showFavorites = showFavorites,
+                onAll = { if (showFavorites) onToggleFavorites() },
+                onFavorites = { if (!showFavorites) onToggleFavorites() },
+                onPlayer = onOpenPlayer,
+                onTrash = onTrash,
+                onDuplicates = onDuplicates,
+                onVideo = onVideo,
+                onConverter = onConverter,
+                onSettings = onSettings,
+                onSummaries = onSummaries
+            )
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
             SearchField(search, onSearch)
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LibraryStatTile("المفضلة", favoriteCount, showFavorites, Modifier.weight(1f)) {
-                    if (!showFavorites) onToggleFavorites()
-                }
-                LibraryStatTile("الكل", allCount, !showFavorites, Modifier.weight(1f)) {
-                    if (showFavorites) onToggleFavorites()
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                QuickAction("السلة", Icons.Default.DeleteOutline, onTrash, Modifier.weight(0.9f))
-                QuickAction("فحص التطابق", Icons.Default.FindReplace, onDuplicates, Modifier.weight(1.25f))
-                QuickAction("الفيديو", Icons.Default.VideoLibrary, onVideo, Modifier.weight(0.9f))
-            }
             SortBar(sortMode, onSort)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -572,13 +586,6 @@ private fun LibraryScreen(
                 }
             }
         }
-        AudioVideoBottomNavigation(
-            onSettings = onSettings,
-            onTrash = onTrash,
-            onPlayer = onOpenPlayer,
-            onLibrary = { if (showFavorites) onToggleFavorites() },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
         if (current != null || lastSavedTrack != null) {
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 78.dp)
@@ -587,6 +594,92 @@ private fun LibraryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.History, "استئناف آخر مقطع", tint = Color.White, modifier = Modifier.size(25.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryActionStrip(
+    showFavorites: Boolean,
+    onAll: () -> Unit,
+    onFavorites: () -> Unit,
+    onPlayer: () -> Unit,
+    onTrash: () -> Unit,
+    onDuplicates: () -> Unit,
+    onVideo: () -> Unit,
+    onConverter: () -> Unit,
+    onSettings: () -> Unit,
+    onSummaries: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        QuickAction("الكل", Icons.Default.LibraryMusic, onAll, Modifier.width(78.dp))
+        QuickAction("المفضلة", Icons.Default.Favorite, onFavorites, Modifier.width(82.dp))
+        QuickAction("المشغل", Icons.Default.MusicNote, onPlayer, Modifier.width(78.dp))
+        QuickAction("السلة", Icons.Default.DeleteOutline, onTrash, Modifier.width(78.dp))
+        QuickAction("التطابق", Icons.Default.FindReplace, onDuplicates, Modifier.width(82.dp))
+        QuickAction("الفيديو", Icons.Default.VideoLibrary, onVideo, Modifier.width(78.dp))
+        QuickAction("التحويل", Icons.Default.Transform, onConverter, Modifier.width(78.dp))
+        QuickAction("الملخصات", Icons.Default.FolderOpen, onSummaries, Modifier.width(86.dp))
+        QuickAction("الإعدادات", Icons.Default.Settings, onSettings, Modifier.width(82.dp))
+    }
+}
+
+@Composable
+private fun SummaryScreen(
+    listState: LazyListState,
+    tracks: List<AudioTrackEntity>,
+    current: AudioTrackEntity?,
+    onBack: () -> Unit,
+    onTrackClick: (AudioTrackEntity) -> Unit,
+    onDelete: (AudioTrackEntity) -> Unit,
+    onFavorite: (AudioTrackEntity) -> Unit,
+    onRename: (String, String) -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowForward, "العودة للمكتبة", tint = Champagne)
+            }
+            Icon(Icons.Default.FolderOpen, null, tint = Champagne, modifier = Modifier.size(23.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text("قائمة الملخصات", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("الملفات التي مدتها ساعة أو أكثر", color = TextMuted, fontSize = 10.sp)
+            }
+            Text("${tracks.size} ملف", color = TextMuted, fontSize = 10.sp)
+        }
+        if (tracks.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("لا توجد ملفات مدتها ساعة أو أكثر.", color = TextMuted, fontSize = 13.sp)
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(tracks, key = { _, item -> item.uri }) { _, item ->
+                    AudioRow(
+                        track = item,
+                        isCurrent = item.uri == current?.uri,
+                        onClick = { onTrackClick(item) },
+                        onDelete = { onDelete(item) },
+                        onFavorite = { onFavorite(item) },
+                        onRename = { name -> onRename(item.uri, name) }
+                    )
+                }
             }
         }
     }

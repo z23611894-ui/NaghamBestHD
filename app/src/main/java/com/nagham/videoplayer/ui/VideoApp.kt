@@ -1108,20 +1108,13 @@ private fun VideoPlayerScreen(
         }
 
         Box(Modifier.fillMaxSize()
-            .pointerInput(locked, skip) {
+
+            .pointerInput(locked) {
                 detectTapGestures(
                     onTap = {
                         if (!locked) {
-                            controlsVisible = true
-                            controlsInteraction++
-                        }
-                    },
-                    onDoubleTap = { offset ->
-                        if (offset.x < size.width * .45f) viewModel.seekBy(-skip)
-                        else if (offset.x > size.width * .55f) viewModel.seekBy(skip)
-                        if (!locked) {
-                            controlsVisible = true
-                            controlsInteraction++
+                            controlsVisible = !controlsVisible
+                            if (controlsVisible) controlsInteraction++
                         }
                     }
                 )
@@ -1299,18 +1292,24 @@ private fun VideoPlayerScreen(
                         Icon(Icons.Default.ScreenRotation, "تدوير", tint = Accent, modifier = Modifier.size(18.dp))
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides
+                    androidx.compose.ui.unit.LayoutDirection.Ltr
                 ) {
-                    PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
-                    PlayerControl(Icons.Default.Replay10, "رجوع") { viewModel.seekBy(-skip) }
-                    PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل",
-                        large = true) { viewModel.togglePlayPause() }
-                    PlayerControl(Icons.Default.Forward10, "تقديم") { viewModel.seekBy(skip) }
-                    PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
-                    PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
+                        PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل",
+                            large = true) { viewModel.togglePlayPause() }
+                        PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
+                        PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "الصوت فقط") {
+                            viewModel.setAudioOnly(!audioOnly)
+                        }
+                        PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
+                    }
                 }
             }
         if (!message.isNullOrBlank()) {
