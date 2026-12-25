@@ -1,12 +1,16 @@
 package com.nagham.videoplayer
 
 import android.content.Context
+import com.nagham.diagnostics.ErrorLogFingerprint
+
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+
 
 /** Independent, bounded diagnostic log for the standalone video app. */
 object CrashLogger {
@@ -15,6 +19,7 @@ object CrashLogger {
     private const val MAX_TAIL = 256 * 1024
     private const val PREFS = "video_diagnostics"
     private const val ENABLED = "enabled"
+    private val writer = Executors.newSingleThreadExecutor { task -> Thread(task, "Nagham-Video-Log-IO").apply { isDaemon = true } }
 
     fun enabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, true)
@@ -34,26 +39,36 @@ object CrashLogger {
 
     fun record(context: Context, tag: String, error: Throwable) {
         if (!enabled(context)) return
-        val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
-        write(context, tag, error.javaClass.simpleName + ": " + (error.message ?: "No message") + "\n" + trace)
+        val app = context.applicationContext
+        val task = Runnable {
+            val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+            writeNow(app, tag, error.javaClass.simpleName + ": " + (error.message ?: "No message") + "\n" + trace)
+        }
+        if (tag.startsWith("FATAL")) task.run()
+        else runCatching { writer.execute(task) }
     }
 
     fun recordMessage(context: Context, tag: String, message: String) {
         if (!enabled(context)) return
-        write(context, tag, message)
+        val app = context.applicationContext
+        runCatching { writer.execute { writeNow(app, tag, message) } }
     }
 
-    private fun write(context: Context, tag: String, detail: String) {
+    private fun writeNow(context: Context, tag: String, detail: String) {
         runCatching {
             synchronized(this) {
                 val file = File(context.filesDir, FILE_NAME)
-                if (file.exists() && file.length() > MAX_BYTES) {
-                    val bytes = file.readBytes()
-                    val start = (bytes.size - MAX_TAIL).coerceAtLeast(0)
-                    file.writeBytes(bytes.copyOfRange(start, bytes.size))
-                }
+                val fingerprint = ErrorLogFingerprint.create(tag, detail)
+                val existing = if (file.exists()) ErrorLogFingerprint.splitEntries(file.readText(Charsets.UTF_8)) else emptyList()
+                val retained = existing.filterNot { ErrorLogFingerprint.fromEntry(it) == fingerprint }
                 val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-                file.appendText("\n[$time] [$tag]\n$detail\n", Charsets.UTF_8)
+                val fresh = "[$time] [$tag]\n[fp:$fingerprint]\n$detail".trim()
+                var bytes = ((retained + fresh).joinToString("\n\n") + "\n").toByteArray(Charsets.UTF_8)
+                if (bytes.size.toLong() > MAX_BYTES) {
+                    val start = (bytes.size - MAX_TAIL).coerceAtLeast(0)
+                    bytes = bytes.copyOfRange(start, bytes.size)
+                }
+                file.writeBytes(bytes)
             }
         }
     }

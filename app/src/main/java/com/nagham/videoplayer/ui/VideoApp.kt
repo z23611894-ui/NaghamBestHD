@@ -728,6 +728,7 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
     val audioOnly by viewModel.audioOnly.collectAsState()
     val repeat by viewModel.repeat.collectAsState()
     val sleepEnd by viewModel.sleepEndAt.collectAsState()
+    val controlsTimeoutSeconds by viewModel.controlsTimeoutSeconds.collectAsState()
     var sleepNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(sleepEnd) {
         while (sleepEnd > System.currentTimeMillis()) {
@@ -778,6 +779,22 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
                 Text("${(volumeDraft * 100).toInt()}%", color = Accent, fontSize = 12.sp)
                 Slider(value = volumeDraft, onValueChange = { volumeDraft = it }, onValueChangeFinished = { viewModel.setVolume(volumeDraft) }, valueRange = 0f..1f,
                     colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Color(0xFF423858)))
+            }
+            SettingGroup("مدة ظهور أدوات التحكم", Icons.Default.Timer) {
+                Text("اختر مدة بقاء الأزرار بعد لمس الشاشة.", color = MutedText, fontSize = 10.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(30, 60, 120).forEach { seconds ->
+                        OutlinedButton(
+                            onClick = { viewModel.setControlsTimeoutSeconds(seconds) },
+                            modifier = Modifier.weight(1f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (controlsTimeoutSeconds == seconds) Accent else Color(0xFF51436F)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = if (controlsTimeoutSeconds == seconds) Accent else SoftText),
+                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 5.dp)
+                        ) {
+                            Text(when (seconds) { 30 -> "30 ثانية"; 60 -> "دقيقة"; else -> "دقيقتان" }, fontSize = 9.sp, maxLines = 1)
+                        }
+                    }
+                }
             }
             SettingGroup("وضع السماعات", Icons.Default.Headphones) {
                 SettingSwitch("تشغيل الصوت في الخلفية", "إيقاف الصورة مع استمرار صوت الفيديو عند مغادرة الشاشة.", audioOnly, viewModel::setAudioOnly)
@@ -911,15 +928,29 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onC
 @Composable
 private fun ErrorLogsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var log by remember { mutableStateOf(CrashLogger.read(context)) }
-    var entries by remember { mutableStateOf(videoDiagnosticEntries(log)) }
+    val logScope = rememberCoroutineScope()
+    var log by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf(emptyList<String>()) }
     var enabled by remember { mutableStateOf(CrashLogger.enabled(context)) }
-    Column(Modifier.fillMaxSize().padding(14.dp)) {
+    LaunchedEffect(context) {
+        val loaded = withContext(Dispatchers.IO) { CrashLogger.read(context) }
+        log = loaded
+        entries = videoDiagnosticEntries(loaded)
+    }
+    Column(Modifier.fillMaxSize().padding(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "رجوع", tint = Accent) }
             Text("سجل الأخطاء", color = SoftText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = { val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; cb.setPrimaryClip(android.content.ClipData.newPlainText("Video logs", entries.joinToString("\n\n---\n\n"))) }) { Icon(Icons.Default.ContentCopy, "نسخ جميع السجلات", tint = Accent) }
-            IconButton(onClick = { log = CrashLogger.read(context); entries = videoDiagnosticEntries(log) }) { Icon(Icons.Default.Refresh, "تحديث", tint = Accent) }
+            IconButton(onClick = {
+                logScope.launch(Dispatchers.IO) {
+                    val loaded = CrashLogger.read(context)
+                    withContext(Dispatchers.Main) {
+                        log = loaded
+                        entries = videoDiagnosticEntries(loaded)
+                    }
+                }
+            }) { Icon(Icons.Default.Refresh, "تحديث", tint = Accent) }
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardBg).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -934,7 +965,12 @@ private fun ErrorLogsScreen(onBack: () -> Unit) {
                 val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, entries.joinToString("\n\n---\n\n")) }
                 context.startActivity(Intent.createChooser(send, "مشاركة سجل الأخطاء"))
             }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Accent)) { Icon(Icons.Default.Share, null); Text("مشاركة") }
-            OutlinedButton(onClick = { CrashLogger.clear(context); log = ""; entries = emptyList() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Warning)) { Icon(Icons.Default.DeleteOutline, null); Text("مسح السجل") }
+            OutlinedButton(onClick = {
+                logScope.launch(Dispatchers.IO) {
+                    CrashLogger.clear(context)
+                    withContext(Dispatchers.Main) { log = ""; entries = emptyList() }
+                }
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = Warning)) { Icon(Icons.Default.DeleteOutline, null); Text("مسح السجل") }
         }
         Spacer(Modifier.height(9.dp))
         Text("آخر السجل المحفوظ محلياً", color = MutedText, fontSize = 10.sp)
@@ -945,13 +981,19 @@ private fun ErrorLogsScreen(onBack: () -> Unit) {
                     Text(entry, color = SoftText, fontSize = 9.sp, lineHeight = 13.sp, maxLines = 100, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         IconButton(onClick = { val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; cb.setPrimaryClip(android.content.ClipData.newPlainText("Video log", entry)) }) { Icon(Icons.Default.ContentCopy, "نسخ السجل", tint = Accent) }
-                        IconButton(onClick = { if (CrashLogger.deleteLogEntry(context, entry)) entries = entries.filterNot { it == entry } }) { Icon(Icons.Default.DeleteOutline, "حذف السجل", tint = Warning) }
+                        IconButton(onClick = {
+                            logScope.launch(Dispatchers.IO) {
+                                val removed = CrashLogger.deleteLogEntry(context, entry)
+                                withContext(Dispatchers.Main) {
+                                    if (removed) entries = entries.filterNot { it == entry }
+                                }
+                            }
+                        }) { Icon(Icons.Default.DeleteOutline, "حذف السجل", tint = Warning) }
                     }
                 }
             }
         }
     }
-}
 
 private fun videoDiagnosticEntries(raw: String): List<String> {
     val result = mutableListOf<String>()
@@ -991,6 +1033,8 @@ private fun VideoPlayerScreen(
 
     var locked by rememberSaveable { mutableStateOf(false) }
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
+    var controlsInteraction by remember { mutableIntStateOf(0) }
+    val controlsTimeoutSeconds by viewModel.controlsTimeoutSeconds.collectAsState()
     var seekInProgress by remember { mutableStateOf(false) }
     var slider by remember { mutableFloatStateOf(position.toFloat()) }
     var rotation by rememberSaveable { mutableIntStateOf(0) }
@@ -1004,8 +1048,11 @@ private fun VideoPlayerScreen(
     val latestSpeed = rememberUpdatedState(speed)
     val latestVolume = rememberUpdatedState(volume)
     LaunchedEffect(position, seekInProgress) { if (!seekInProgress) slider = position.toFloat() }
-    LaunchedEffect(controlsVisible, locked, playing) {
-        if (controlsVisible && !locked && playing) { delay(4_500L); controlsVisible = false }
+    LaunchedEffect(controlsVisible, locked, controlsInteraction, controlsTimeoutSeconds) {
+        if (controlsVisible && !locked) {
+            delay(controlsTimeoutSeconds * 1_000L)
+            controlsVisible = false
+        }
     }
     LaunchedEffect(message) {
         if (!message.isNullOrBlank()) { delay(5_500L); viewModel.clearMessage() }
@@ -1062,11 +1109,19 @@ private fun VideoPlayerScreen(
         Box(Modifier.fillMaxSize()
             .pointerInput(locked, skip) {
                 detectTapGestures(
-                    onTap = { if (!locked) controlsVisible = !controlsVisible },
+                    onTap = {
+                        if (!locked) {
+                            controlsVisible = true
+                            controlsInteraction++
+                        }
+                    },
                     onDoubleTap = { offset ->
                         if (offset.x < size.width * .45f) viewModel.seekBy(-skip)
                         else if (offset.x > size.width * .55f) viewModel.seekBy(skip)
-                        if (!locked) controlsVisible = true
+                        if (!locked) {
+                            controlsVisible = true
+                            controlsInteraction++
+                        }
                     }
                 )
             }
@@ -1166,17 +1221,17 @@ private fun VideoPlayerScreen(
         } else if (controlsVisible) {
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xCC080611), Color.Transparent, Color.Transparent, Color(0xDD080611))))) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText)
                     }
-                    IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار المقطع", tint = if (repeat) AccentPink else SoftText)
                     }
-                    IconButton(onClick = { viewModel.setAudioOnly(!audioOnly) }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { viewModel.setAudioOnly(!audioOnly) }, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "تشغيل الصوت فقط", tint = if (audioOnly) AccentPink else SoftText)
                     }
                     Box {
-                        IconButton(onClick = { resizeMenuOpen = true }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { resizeMenuOpen = true }, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                             Icon(Icons.Default.AspectRatio, "نمط حجم الفيديو", tint = Accent)
                         }
                         DropdownMenu(expanded = resizeMenuOpen, onDismissRequest = { resizeMenuOpen = false }) {
@@ -1187,22 +1242,22 @@ private fun VideoPlayerScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onOpenPlaylist, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onOpenPlaylist, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(Icons.Default.PlaylistPlay, "قائمة الفيديوهات", tint = AccentPink)
                     }
-                    IconButton(onClick = onSettings, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onSettings, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(Icons.Default.Tune, "الإعدادات", tint = Accent)
                     }
-                    IconButton(onClick = { locked = true; controlsVisible = false }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { locked = true; controlsVisible = false }, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink)
                     }
                 }
                 Spacer(Modifier.weight(1f))
             Column(
                 Modifier.fillMaxWidth()
-                    .background(Color(0xC8090712))
-                    .padding(horizontal = if (isLandscape) 10.dp else 13.dp, vertical = if (isLandscape) 4.dp else 9.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 6.dp)
+                    .background(if (isLandscape) Color(0x70090712) else Color(0xC8090712))
+                    .padding(horizontal = if (isLandscape) 8.dp else 13.dp, vertical = if (isLandscape) 1.dp else 9.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 0.dp else 6.dp)
             ) {
                 Row(
                     Modifier.fillMaxWidth(),

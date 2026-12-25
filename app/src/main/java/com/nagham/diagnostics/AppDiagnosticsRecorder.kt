@@ -53,15 +53,18 @@ object AppDiagnosticsRecorder {
         runCatching {
             writer.execute {
                 val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-                val entry = "[$timestamp] [$category] $detail\n"
+                val fingerprint = ErrorLogFingerprint.create(category, detail)
+                val entry = "[$timestamp] [$category] [fp:$fingerprint] $detail\n"
                 synchronized(fileLock) {
                     runCatching {
                         val file = getLogFile(app)
-                        if (file.exists() && file.length() > MAX_LOG_BYTES) {
+                        val oldEntries = if (file.exists()) ErrorLogFingerprint.splitEntries(file.readText(Charsets.UTF_8)) else emptyList()
+                        val retained = oldEntries.filterNot { ErrorLogFingerprint.fromEntry(it) == fingerprint }
+                        file.writeText((retained + entry.trim()).joinToString("\n") + "\n", Charsets.UTF_8)
+                        if (file.length() > MAX_LOG_BYTES) {
                             val tail = file.readLines(Charsets.UTF_8).takeLast(2_000).joinToString("\n")
                             file.writeText(tail + "\n", Charsets.UTF_8)
                         }
-                        file.appendText(entry, Charsets.UTF_8)
                     }
                 }
                 if (throwable != null) CrashLogger.record(app, category, throwable)

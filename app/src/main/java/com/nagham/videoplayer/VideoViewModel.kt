@@ -91,6 +91,10 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     val repeat: StateFlow<Boolean> = _repeat.asStateFlow()
     private val _sleepEndAt = MutableStateFlow(prefs.getLong(VideoPlaybackService.KEY_SLEEP_END, 0L))
     val sleepEndAt: StateFlow<Long> = _sleepEndAt.asStateFlow()
+    private val _controlsTimeoutSeconds = MutableStateFlow(
+        prefs.getInt(KEY_CONTROLS_TIMEOUT, 30).let { if (it in setOf(30, 60, 120)) it else 30 }
+    )
+    val controlsTimeoutSeconds: StateFlow<Int> = _controlsTimeoutSeconds.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controllerConnecting = false
@@ -300,6 +304,12 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     fun resetSpeed() = setSpeed(1.0f)
     fun resetPitch() = setPitch(0)
 
+    fun setControlsTimeoutSeconds(seconds: Int) {
+        val safe = if (seconds in setOf(30, 60, 120)) seconds else 30
+        _controlsTimeoutSeconds.value = safe
+        prefs.edit().putInt(KEY_CONTROLS_TIMEOUT, safe).apply()
+    }
+
     fun setPitch(semitones: Int) {
         _pitch.value = semitones.coerceIn(-6, 6); prefs.edit().putInt(KEY_PITCH, _pitch.value).apply(); applyPlaybackSettings()
     }
@@ -423,5 +433,10 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         saveCurrentPosition()
         super.onCleared()
     }
-    companion object { private const val KEY_SPEED = "playback_speed"; private const val KEY_PITCH = "playback_pitch"; private const val KEY_LAST_SCAN = "last_scan_at" }
+    companion object {
+        private const val KEY_SPEED = "playback_speed"
+        private const val KEY_PITCH = "playback_pitch"
+        private const val KEY_LAST_SCAN = "last_scan_at"
+        private const val KEY_CONTROLS_TIMEOUT = "video_controls_timeout_seconds"
+    }
 }

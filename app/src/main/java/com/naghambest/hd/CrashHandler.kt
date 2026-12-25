@@ -1,6 +1,8 @@
 package com.naghambest.hd
 
 import android.content.Context
+import com.nagham.diagnostics.ErrorLogFingerprint
+
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
@@ -40,14 +42,16 @@ object CrashHandler {
             throwable.printStackTrace(PrintWriter(sw))
             val stack = sw.toString()
             val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            val entry = "[$time] [$tag] ${throwable.message ?: "Unknown"}\n$stack"
+            val fingerprint = ErrorLogFingerprint.create(tag, "${throwable.javaClass.name}\n$stack")
+            val entry = "[$time] [$tag] [fp:$fingerprint] ${throwable.message ?: "Unknown"}\n$stack"
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existing = prefs.getStringSet(KEY_LOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
             val updated = mutableSetOf<String>()
             updated.add(entry)
             var count = 1
             for (item in existing) {
-                if (count < 50) {
+                if (count >= 50) break
+                if (ErrorLogFingerprint.fromEntry(item) != fingerprint) {
                     updated.add(item)
                     count++
                 }
@@ -58,7 +62,7 @@ object CrashHandler {
 
     fun getLogs(context: Context): List<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getStringSet(KEY_LOGS, emptySet())?.toList().orEmpty()
+        return ErrorLogFingerprint.newestDistinct(prefs.getStringSet(KEY_LOGS, emptySet())?.toList().orEmpty())
     }
 
     fun deleteLog(context: Context, entry: String): Boolean {
