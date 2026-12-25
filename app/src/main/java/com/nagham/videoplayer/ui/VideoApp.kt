@@ -937,7 +937,7 @@ private fun ErrorLogsScreen(onBack: () -> Unit) {
         log = loaded
         entries = videoDiagnosticEntries(loaded)
     }
-    Column(Modifier.fillMaxSize().padding(14.dp))
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "رجوع", tint = Accent) }
             Text("سجل الأخطاء", color = SoftText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

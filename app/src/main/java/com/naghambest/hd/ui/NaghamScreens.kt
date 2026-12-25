@@ -602,7 +602,7 @@ private fun LibraryStatTile(
 ) {
     Row(
         modifier.height(58.dp).clip(RoundedCornerShape(15.dp))
-            .background(if (selected) NaghamOrangeBrush else CardDark)
+            .then(if (selected) Modifier.background(NaghamOrangeBrush) else Modifier.background(CardDark))
             .border(1.dp, if (selected) NaghamOrangeBorder else Color(0xFF30394B), RoundedCornerShape(15.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1976,7 +1976,7 @@ private fun BottomNavItem(
     ) {
         Box(
             Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                .background(if (selected) NaghamOrangeBrush else Color.Transparent)
+                .then(if (selected) Modifier.background(NaghamOrangeBrush) else Modifier.background(Color.Transparent))
                 .border(if (selected) 1.dp else 0.dp, if (selected) NaghamOrangeBorder else Color.Transparent, RoundedCornerShape(11.dp)),
             contentAlignment = Alignment.Center
         ) {
