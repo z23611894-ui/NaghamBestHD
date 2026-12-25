@@ -225,6 +225,17 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             }
         }
     }
+    val mainLibraryTracks = remember(libraryTracks, showFavorites) {
+        libraryTracks.filter {
+            it.durationMs < 3_600_000L && (!showFavorites || it.isFavorite)
+        }
+    }
+    val summaryTracks = remember(libraryTracks, showFavorites) {
+        libraryTracks.filter {
+            it.durationMs >= 3_600_000L && (!showFavorites || it.isFavorite)
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.importUris(uris)
     }
@@ -263,9 +274,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             when (page) {
                 AppPage.LIBRARY -> LibraryScreen(
                     listState = libraryListState,
-                    tracks = libraryTracks.filter {
-                        it.durationMs < 3_600_000L && (!showFavorites || it.isFavorite)
-                    },
+                    tracks = mainLibraryTracks,
                     allCount = tracks.count { it.durationMs < 3_600_000L },
                     favoriteCount = tracks.count {
                         it.durationMs < 3_600_000L && it.isFavorite
@@ -300,9 +309,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.SUMMARIES -> SummaryScreen(
                     listState = rememberLazyListState(),
-                    tracks = libraryTracks.filter {
-                        it.durationMs >= 3_600_000L && (!showFavorites || it.isFavorite)
-                    },
+                    tracks = summaryTracks,
                     current = current,
                     onBack = { page = AppPage.LIBRARY },
                     onTrackClick = { selected ->
@@ -347,9 +354,35 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
             }
 
+            if (page == AppPage.LIBRARY || page == AppPage.SUMMARIES) {
+                LibraryBottomNavigation(
+                    showFavorites = showFavorites,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onLibrary = {
+                        page = AppPage.LIBRARY
+                        showFavorites = false
+                    },
+                    onVideo = {
+                        context.startActivity(
+                            Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)
+                        )
+                    },
+                    onSummaries = { page = AppPage.SUMMARIES },
+                    onSettings = { settingsOpen = true },
+                    onFavorites = {
+                        page = AppPage.LIBRARY
+                        showFavorites = true
+                    },
+                    onPlayer = { page = AppPage.PLAYER },
+                    onTrash = { page = AppPage.TRASH },
+                    onDuplicates = viewModel::removeDuplicates,
+                    onConverter = { page = AppPage.CONVERTER }
+                )
+            }
+
             SnackbarHost(
                 hostState = snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
                 snackbar = { data ->
                     Snackbar(
                         containerColor = Color(0xFF182033),
@@ -533,18 +566,7 @@ private fun LibraryScreen(
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            LibraryActionStrip(
-                showFavorites = showFavorites,
-                onAll = { if (showFavorites) onToggleFavorites() },
-                onFavorites = { if (!showFavorites) onToggleFavorites() },
-                onPlayer = onOpenPlayer,
-                onTrash = onTrash,
-                onDuplicates = onDuplicates,
-                onVideo = onVideo,
-                onConverter = onConverter,
-                onSettings = onSettings,
-                onSummaries = onSummaries
-            )
+            LibraryBrandHeader()
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
             SearchField(search, onSearch)
             SortBar(sortMode, onSort)
@@ -564,7 +586,7 @@ private fun LibraryScreen(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(tracks, key = { _, item -> item.uri }) { _, item ->
@@ -595,6 +617,21 @@ private fun LibraryScreen(
             ) {
                 Icon(Icons.Default.History, "استئناف آخر مقطع", tint = Color.White, modifier = Modifier.size(25.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryBrandHeader() {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.MusicNote, null, tint = Champagne, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.width(9.dp))
+        Column {
+            Text("نغم الأفضل", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+            Text("مكتبتك الصوتية", color = TextMuted, fontSize = 10.sp)
         }
     }
 }
@@ -642,7 +679,8 @@ private fun SummaryScreen(
     onRename: (String, String) -> Unit
 ) {
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp)
+        Modifier.fillMaxSize().statusBarsPadding()
+            .padding(horizontal = 12.dp).padding(bottom = 72.dp)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 9.dp),
@@ -830,7 +868,19 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
                     retriever.setDataSource(context, Uri.parse(track.uri))
                     val bytes = retriever.embeddedPicture
                     if (bytes != null && bytes.size <= 2_500_000) {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val bounds = BitmapFactory.Options().apply {
+                            inJustDecodeBounds = true
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var sampleSize = 1
+                        val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
+                        while (largestSide > 256 * sampleSize && sampleSize < 32) {
+                            sampleSize *= 2
+                        }
+                        val options = BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                     } else null
                 } catch (_: Exception) {
                     null
@@ -2051,6 +2101,45 @@ private fun AudioVideoBottomNavigation(
         BottomNavItem(Icons.Default.MusicNote, "المشغل", false, Modifier.weight(1f), onPlayer)
         BottomNavItem(Icons.Default.DeleteSweep, "السلة", false, Modifier.weight(1f), onTrash)
         BottomNavItem(Icons.Default.Settings, "الإعدادات", false, Modifier.weight(1f), onSettings)
+    }
+}
+
+@Composable
+private fun LibraryBottomNavigation(
+    showFavorites: Boolean,
+    modifier: Modifier = Modifier,
+    onLibrary: () -> Unit,
+    onVideo: () -> Unit,
+    onSummaries: () -> Unit,
+    onSettings: () -> Unit,
+    onFavorites: () -> Unit,
+    onPlayer: () -> Unit,
+    onTrash: () -> Unit,
+    onDuplicates: () -> Unit,
+    onConverter: () -> Unit
+) {
+    Row(
+        modifier.fillMaxWidth()
+            .background(Color(0xFF080B12))
+            .border(
+                0.7.dp, Color(0xFF263248),
+                RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp)
+            )
+            .navigationBarsPadding()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 5.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.width(78.dp), onLibrary)
+        BottomNavItem(Icons.Default.VideoLibrary, "الفيديو", false, Modifier.width(78.dp), onVideo)
+        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.width(78.dp), onSummaries)
+        BottomNavItem(Icons.Default.Settings, "الإعدادات", false, Modifier.width(78.dp), onSettings)
+        BottomNavItem(Icons.Default.Favorite, "المفضلة", showFavorites, Modifier.width(78.dp), onFavorites)
+        BottomNavItem(Icons.Default.MusicNote, "المشغل", false, Modifier.width(78.dp), onPlayer)
+        BottomNavItem(Icons.Default.DeleteSweep, "السلة", false, Modifier.width(78.dp), onTrash)
+        BottomNavItem(Icons.Default.FindReplace, "التطابق", false, Modifier.width(78.dp), onDuplicates)
+        BottomNavItem(Icons.Default.Transform, "التحويل", false, Modifier.width(78.dp), onConverter)
     }
 }
 

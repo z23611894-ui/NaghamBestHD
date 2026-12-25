@@ -1109,12 +1109,23 @@ private fun VideoPlayerScreen(
 
         Box(Modifier.fillMaxSize()
 
-            .pointerInput(locked) {
+            .pointerInput(locked, skip) {
                 detectTapGestures(
                     onTap = {
                         if (!locked) {
                             controlsVisible = !controlsVisible
                             if (controlsVisible) controlsInteraction++
+                        }
+                    },
+                    onDoubleTap = { offset ->
+                        if (!locked) {
+                            if (offset.x < size.width * 0.5f) {
+                                viewModel.seekBy(-skip)
+                            } else {
+                                viewModel.seekBy(skip)
+                            }
+                            controlsVisible = true
+                            controlsInteraction++
                         }
                     }
                 )
@@ -1301,13 +1312,13 @@ private fun VideoPlayerScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "الصوت فقط") {
+                            viewModel.setAudioOnly(!audioOnly)
+                        }
                         PlayerControl(Icons.Default.SkipPrevious, "السابق") { viewModel.previousVideo() }
                         PlayerControl(if (playing) Icons.Default.PauseCircleFilled else Icons.Default.PlayCircleFilled, if (playing) "إيقاف" else "تشغيل",
                             large = true) { viewModel.togglePlayPause() }
                         PlayerControl(Icons.Default.SkipNext, "التالي") { viewModel.nextVideo() }
-                        PlayerControl(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "الصوت فقط") {
-                            viewModel.setAudioOnly(!audioOnly)
-                        }
                         PlayerControl(Icons.Default.Lock, "قفل") { locked = true; controlsVisible = false }
                     }
                 }
