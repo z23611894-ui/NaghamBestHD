@@ -489,9 +489,7 @@ private fun AudioPlaylistSheet(
                                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
                                     Icon(Icons.Default.MoreVert, "خيارات الملف", tint = Champagne)
                                 }
-                                if (menuOpen) {
-                DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }
-                                }) {
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     DropdownMenuItem(text = { Text("مشاركة") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = {
                                         menuOpen = false
                                         runCatching {
