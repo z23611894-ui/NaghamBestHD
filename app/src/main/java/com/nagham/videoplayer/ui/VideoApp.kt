@@ -246,6 +246,45 @@ fun VideoApp(viewModel: VideoViewModel) {
                             }
                         }
                     }
+                    if (page == "videos" || page == "folders") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { page = "videos"; selectedFolderKey = null },
+                                modifier = Modifier.weight(1f),
+                                color = if (page == "videos") CardRaised else Color.Transparent,
+                                shape = RoundedCornerShape(11.dp)
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.VideoLibrary, null, tint = Accent, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("كل الفيديوهات", color = SoftText, fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                onClick = { page = "folders"; selectedFolderKey = null },
+                                modifier = Modifier.weight(1f),
+                                color = if (page == "folders") CardRaised else Color.Transparent,
+                                shape = RoundedCornerShape(11.dp)
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.FolderOpen, null, tint = Accent, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("المجلدات", color = SoftText, fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                     AnimatedVisibility(visible = busy) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = AccentPink, trackColor = Color.Transparent)
                     }
@@ -1378,7 +1417,11 @@ private fun formatSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+private val videoDateFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
+}
+
 private fun formatDate(seconds: Long): String = if (seconds <= 0L) "تاريخ غير معروف"
-    else SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(seconds * 1_000L))
+    else videoDateFormatter.get().format(Date(seconds * 1_000L))
 
 

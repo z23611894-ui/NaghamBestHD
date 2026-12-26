@@ -115,10 +115,11 @@ private val NaghamOrangeBrush = Brush.verticalGradient(
     listOf(Color(0xFF15213A), Color(0xFF98512E), Color(0xFFD98745))
 )
 private val NaghamOrangeBorder = Color(0xFFE0A15D)
+private val audioArtworkDispatcher = Dispatchers.IO.limitedParallelism(2)
 private val audioArtworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
 }
-private val audioArtworkMisses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+private val audioArtworkMisses = LruCache<String, Boolean>(512)
 
 
 private enum class AppPage { LIBRARY, SUMMARIES, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
@@ -488,7 +489,9 @@ private fun AudioPlaylistSheet(
                                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
                                     Icon(Icons.Default.MoreVert, "خيارات الملف", tint = Champagne)
                                 }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                if (menuOpen) {
+                DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }
+                                }) {
                                     DropdownMenuItem(text = { Text("مشاركة") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = {
                                         menuOpen = false
                                         runCatching {
@@ -589,7 +592,7 @@ private fun LibraryScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(tracks, key = { _, item -> item.uri }) { _, item ->
+                        itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
                             AudioRow(
                                 track = item,
                                 isCurrent = item.uri == current?.uri,
@@ -702,22 +705,30 @@ private fun SummaryScreen(
                 Text("لا توجد ملفات مدتها ساعة أو أكثر.", color = TextMuted, fontSize = 13.sp)
             }
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(tracks, key = { _, item -> item.uri }) { _, item ->
-                    AudioRow(
-                        track = item,
-                        isCurrent = item.uri == current?.uri,
-                        onClick = { onTrackClick(item) },
-                        onDelete = { onDelete(item) },
-                        onFavorite = { onFavorite(item) },
-                        onRename = { name -> onRename(item.uri, name) }
-                    )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(end = 26.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
+                        AudioRow(
+                            track = item,
+                            isCurrent = item.uri == current?.uri,
+                            onClick = { onTrackClick(item) },
+                            onDelete = { onDelete(item) },
+                            onFavorite = { onFavorite(item) },
+                            onRename = { name -> onRename(item.uri, name) }
+                        )
+                    }
                 }
+                FastScroller(
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                        .fillMaxHeight().width(24.dp),
+                    listState = listState,
+                    itemCount = tracks.size
+                )
             }
         }
     }
@@ -836,18 +847,23 @@ private fun QuickAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier.height(38.dp).clip(RoundedCornerShape(10.dp))
+    Column(
+        modifier.widthIn(min = 78.dp).height(52.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(NaghamOrangeBrush)
             .border(0.8.dp, NaghamOrangeBorder, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .padding(horizontal = 5.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label, color = Color.White, fontSize = 10.sp,
+            maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -861,8 +877,8 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
         val cached = audioArtworkCache.get(track.uri)
         if (cached != null) {
             value = cached.asImageBitmap()
-        } else if (!audioArtworkMisses.contains(track.uri)) {
-            val decoded = withContext(Dispatchers.IO) {
+        } else if (!audioArtworkMisses.get(track.uri) == true) {
+            val decoded = withContext(audioArtworkDispatcher) {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, Uri.parse(track.uri))
@@ -892,7 +908,7 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
                 audioArtworkCache.put(track.uri, decoded)
                 value = decoded.asImageBitmap()
             } else {
-                audioArtworkMisses.add(track.uri)
+                audioArtworkMisses.put(track.uri, true)
             }
         }
     }
@@ -910,7 +926,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
-            .border(if (isCurrent) 1.dp else 0.6.dp, if (isCurrent) Champagne else Color(0xFF202A3C), RoundedCornerShape(13.dp))
+            .then(if (isCurrent) Modifier.border(1.dp, Champagne, RoundedCornerShape(13.dp)) else Modifier)
             .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -953,7 +969,8 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
             ) {
                 Icon(Icons.Default.MoreVert, "خيارات", tint = Color.White, modifier = Modifier.size(22.dp))
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            if (menuOpen) {
+                DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
                     text = { Text("مشاركة") },
                     leadingIcon = { Icon(Icons.Default.Share, null, tint = Champagne) },
@@ -991,6 +1008,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                         deleteConfirm = true
                     }
                 )
+                }
             }
         }
         if (renameOpen) {
@@ -2131,8 +2149,8 @@ private fun LibraryBottomNavigation(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.width(78.dp), onLibrary)
         BottomNavItem(Icons.Default.VideoLibrary, "الفيديو", false, Modifier.width(78.dp), onVideo)
+        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.width(78.dp), onLibrary)
         BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.width(78.dp), onSummaries)
         BottomNavItem(Icons.Default.Settings, "الإعدادات", false, Modifier.width(78.dp), onSettings)
         BottomNavItem(Icons.Default.Favorite, "المفضلة", showFavorites, Modifier.width(78.dp), onFavorites)
@@ -2152,9 +2170,9 @@ private fun BottomNavItem(
     onClick: () -> Unit
 ) {
     Column(
-        modifier.clickable(onClick = onClick).padding(vertical = 1.dp),
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Box(
             Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
@@ -2164,7 +2182,11 @@ private fun BottomNavItem(
         ) {
             Icon(icon, null, tint = if (selected) Color.White else TextMuted, modifier = Modifier.size(23.dp))
         }
-        Text(label, color = if (selected) Champagne else TextMuted, fontSize = 9.sp, maxLines = 1)
+        Text(
+            label, color = if (selected) Champagne else TextMuted,
+            fontSize = 9.sp, maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

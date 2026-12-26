@@ -30,6 +30,9 @@ object AppDiagnosticsRecorder {
     private val writer = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Nagham-Diagnostics-IO").apply { isDaemon = true }
     }
+    private val timestampFormatter = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+    }
     private val probeQueued = AtomicBoolean(false)
     private val lastJankLogAtMs = AtomicLong(0L)
     private val fileLock = Any()
@@ -52,7 +55,7 @@ object AppDiagnosticsRecorder {
         val detail = if (throwable != null) message + "\n" + throwable.stackTraceToString() else message
         runCatching {
             writer.execute {
-                val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                val timestamp = timestampFormatter.get().format(Date())
                 val fingerprint = ErrorLogFingerprint.create(category, detail)
                 val entry = "[$timestamp] [$category] [fp:$fingerprint] $detail\n"
                 synchronized(fileLock) {
@@ -109,7 +112,10 @@ object AppDiagnosticsRecorder {
             } ?: "لم تظهر دالة من كود التطبيق في عينات Stack Trace"
             val actionAge = if (lastUserActionAtMs > 0L) now - lastUserActionAtMs else -1L
             val actionText = if (actionAge >= 0L) "$lastUserAction (قبل ${actionAge}ms)" else lastUserAction
-            val stackText = sampledStack.take(70).joinToString("\n") { "  at ${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})" }
+            val stackText = sampledStack
+                .filterNot { it.className == "android.os.MessageQueue" && it.methodName == "nativePollOnce" }
+                .take(70)
+                .joinToString("\n") { "  at ${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})" }
             val detail = buildString {
                 append("تأخر الخيط الرئيسي: ${stalledFor}ms\n")
                 append("آخر تفاعل للمستخدم: $actionText\n")
