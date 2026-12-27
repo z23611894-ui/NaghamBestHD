@@ -28,6 +28,8 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
 
     suspend fun restore(uri: String) = withContext(Dispatchers.IO) { dao.restore(uri) }
 
+    suspend fun clearMainTrackPositions() = withContext(Dispatchers.IO) { dao.clearMainTrackPositions() }
+
     suspend fun renameTrack(uri: String, newTitle: String) = withContext(Dispatchers.IO) {
         dao.updateTitle(uri, newTitle)
         // Optionally try to rename in MediaStore if it's a display name change
@@ -288,33 +290,55 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
 
     suspend fun removeDuplicates(): Int = withContext(Dispatchers.IO) {
         val contextJob = currentCoroutineContext()
-        val groups = dao.allOnce()
-            .asSequence()
-            .filter { !it.isTrashed && it.sizeBytes > 0L }
-            .sortedBy { it.dateAddedSec }
-            .groupBy { it.sizeBytes }
-            .values
-            .filter { it.size > 1 }
-
-        val duplicates = LinkedHashSet<String>()
+        val all = dao.allOnce().filter { !it.isTrashed && it.sizeBytes > 0L }
+        val duplicateReasons = LinkedHashMap<String, String>()
+        val sameSizeGroups = all.groupBy { it.sizeBytes }.values.filter { it.size > 1 }
         var processed = 0
-        for (group in groups) {
-            val firstByHash = HashSet<String>()
-            for (track in group) {
+
+        for (group in sameSizeGroups) {
+            val seenHashes = HashSet<String>()
+            for (track in group.sortedBy { it.dateAddedSec }) {
                 contextJob.ensureActive()
                 val hash = contentSha256(track.uri, contextJob)
-                if (hash != null && !firstByHash.add(hash)) duplicates.add(track.uri)
+                if (hash != null && !seenHashes.add(hash)) {
+                    duplicateReasons[track.uri] = "تطابق كامل ببصمة SHA-256"
+                }
                 processed++
                 if (processed % 2 == 0) kotlinx.coroutines.yield()
             }
         }
 
-        val deletedAt = System.currentTimeMillis()
-        for (uri in duplicates) {
-            contextJob.ensureActive()
-            dao.moveToTrash(uri, "ملف مكرر - تطابق كامل ببصمة SHA-256", deletedAt)
+        // Catch likely copies with altered container tags but nearly identical duration and size.
+        val metadataGroups = all.asSequence()
+            .filter { it.uri !in duplicateReasons && it.durationMs >= 1_000L && it.title.isNotBlank() }
+            .groupBy { duplicateTitleKey(it.title) }
+            .values
+            .filter { it.size > 1 }
+
+        for (group in metadataGroups) {
+            val keepers = mutableListOf<AudioTrackEntity>()
+            for (track in group.sortedBy { it.dateAddedSec }) {
+                contextJob.ensureActive()
+                val keeper = keepers.firstOrNull { first ->
+                    val durationClose = kotlin.math.abs(first.durationMs - track.durationMs) <= 1_500L
+                    val smaller = minOf(first.sizeBytes, track.sizeBytes).toDouble()
+                    val larger = maxOf(first.sizeBytes, track.sizeBytes).toDouble().coerceAtLeast(1.0)
+                    durationClose && smaller / larger >= 0.80
+                }
+                if (keeper == null) keepers += track
+                else duplicateReasons[track.uri] =
+                    "اسم ومدة متقاربان وحجم ضمن هامش 20%؛ نُقل إلى السلة للمراجعة"
+                processed++
+                if (processed % 4 == 0) kotlinx.coroutines.yield()
+            }
         }
-        duplicates.size
+
+        val deletedAt = System.currentTimeMillis()
+        for ((uri, reason) in duplicateReasons) {
+            contextJob.ensureActive()
+            dao.moveToTrash(uri, "ملف مكرر - $reason", deletedAt)
+        }
+        duplicateReasons.size
     }
 
     private suspend fun contentSha256(
@@ -363,6 +387,13 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
             target.absolutePath
         }.getOrNull()
     }
+
+    private fun duplicateTitleKey(value: String): String = normalizeTitle(
+        value.substringBeforeLast('.', value).replace(
+            Regex("(?i)\\s*(?:\\(\\s*\\d+\\s*\\)|\\[\\s*\\d+\\s*\\]|[-_ ]?(?:copy|نسخة)\\s*\\d*)$"),
+            ""
+        )
+    ).replace(Regex("[^\\p{L}\\p{N}]+"), "")
 
     private fun normalizeTitle(value: String): String = value.trim().lowercase(Locale.ROOT)
         .map { ch ->

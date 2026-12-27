@@ -202,41 +202,49 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun persistPosition(mediaId: String, positionMs: Long, allowZero: Boolean = false, forceDatabase: Boolean = false): Job {
-        val safe = positionMs.coerceAtLeast(0L)
-        val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
-        val prevSaved = prefs.getLong("pos_$mediaId", 0L)
-        val finalPos = if (!allowZero && safe == 0L && prevSaved > 1_500L) prevSaved else safe
-
-        val shouldWritePrefs = finalPos != prevSaved ||
-            prefs.getString("last_track_uri", null) != mediaId
-
-        if (shouldWritePrefs) {
-            prefs.edit()
-                .putLong("pos_$mediaId", finalPos)
-                .putString("last_played_uri", mediaId)
-                .putString("last_track_uri", mediaId)
-                .putLong("last_played_pos_ms", finalPos)
-                .apply()
-        }
-
-        val now = android.os.SystemClock.elapsedRealtime()
-        val shouldWriteDatabase = forceDatabase || allowZero || mediaId != lastDbPositionUri ||
-            kotlin.math.abs(finalPos - lastDbPositionMs) >= 12_000L || now - lastDbPositionAtMs >= 20_000L
-        if (!shouldWriteDatabase) return Job()
-        lastDbPositionUri = mediaId
-        lastDbPositionMs = finalPos
-        lastDbPositionAtMs = now
-
         return serviceScope.launch {
             runCatching {
-                val dbPos = NaghamDatabase.get(this@PlaybackService)
-                    .audioDao()
-                    .byUri(mediaId)?.lastPositionMs ?: 0L
-                val dbFinal = if (!allowZero && finalPos == 0L && dbPos > 1_500L) dbPos else finalPos
-                if (dbFinal != dbPos) {
-                    NaghamDatabase.get(this@PlaybackService)
-                        .audioDao()
-                        .updatePosition(mediaId, dbFinal)
+                val dao = NaghamDatabase.get(this@PlaybackService).audioDao()
+                val track = dao.byUri(mediaId)
+                val saveMain = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getBoolean(KEY_SAVE_MAIN_POSITIONS, true)
+                val isSummary = (track?.durationMs ?: 0L) >= ONE_HOUR_MS
+                val positionPrefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
+
+                if (!saveMain && !isSummary) {
+                    positionPrefs.edit().remove("pos_$mediaId").apply()
+                    if ((track?.lastPositionMs ?: 0L) != 0L) dao.updatePosition(mediaId, 0L)
+                    return@runCatching
+                }
+
+                val safe = positionMs.coerceAtLeast(0L)
+                val prevSaved = positionPrefs.getLong("pos_$mediaId", 0L)
+                val finalPos = if (!allowZero && safe == 0L && prevSaved > 1_500L) prevSaved else safe
+                if (finalPos != prevSaved || positionPrefs.getString("last_track_uri", null) != mediaId) {
+                    positionPrefs.edit()
+                        .putLong("pos_$mediaId", finalPos)
+                        .putString("last_played_uri", mediaId)
+                        .putString("last_track_uri", mediaId)
+                        .putLong("last_played_pos_ms", finalPos)
+                        .apply()
+                }
+
+                val shouldWriteDatabase = synchronized(this@PlaybackService) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val write = forceDatabase || allowZero || mediaId != lastDbPositionUri ||
+                        kotlin.math.abs(finalPos - lastDbPositionMs) >= 12_000L ||
+                        now - lastDbPositionAtMs >= 20_000L
+                    if (write) {
+                        lastDbPositionUri = mediaId
+                        lastDbPositionMs = finalPos
+                        lastDbPositionAtMs = now
+                    }
+                    write
+                }
+                if (shouldWriteDatabase) {
+                    val dbPos = track?.lastPositionMs ?: 0L
+                    val dbFinal = if (!allowZero && finalPos == 0L && dbPos > 1_500L) dbPos else finalPos
+                    if (dbFinal != dbPos) dao.updatePosition(mediaId, dbFinal)
                 }
             }
         }
@@ -266,10 +274,19 @@ class PlaybackService : MediaSessionService() {
     private fun restorePosition(mediaId: String) {
         serviceScope.launch {
             val prefs = getSharedPreferences(POSITION_PREFS, MODE_PRIVATE)
-            val saved = if (prefs.contains("pos_$mediaId")) prefs.getLong("pos_$mediaId", 0L) else {
-                runCatching {
-                    NaghamDatabase.get(this@PlaybackService).audioDao().byUri(mediaId)?.lastPositionMs ?: 0L
-                }.getOrDefault(0L)
+            val dao = NaghamDatabase.get(this@PlaybackService).audioDao()
+            val track = runCatching { dao.byUri(mediaId) }.getOrNull()
+            val saveMain = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(KEY_SAVE_MAIN_POSITIONS, true)
+            val shouldRestore = saveMain || (track?.durationMs ?: 0L) >= ONE_HOUR_MS
+            val saved = if (!shouldRestore) {
+                prefs.edit().remove("pos_$mediaId").apply()
+                if ((track?.lastPositionMs ?: 0L) != 0L) runCatching { dao.updatePosition(mediaId, 0L) }
+                0L
+            } else if (prefs.contains("pos_$mediaId")) {
+                prefs.getLong("pos_$mediaId", 0L)
+            } else {
+                track?.lastPositionMs ?: 0L
             }.coerceAtLeast(0L)
 
             withContext(Dispatchers.Main.immediate) {
@@ -313,5 +330,7 @@ class PlaybackService : MediaSessionService() {
         const val POSITION_PREFS = "nagham_prefs"
         const val KEY_SKIP_SECONDS = "skip_seconds"
         const val KEY_SLEEP_END = "sleep_end"
+        const val KEY_SAVE_MAIN_POSITIONS = "save_main_audio_positions"
+        private const val ONE_HOUR_MS = 3_600_000L
     }
 }

@@ -73,6 +73,10 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     val skipSeconds: StateFlow<Int> = _skipSeconds.asStateFlow()
     private val _sleepEndsAt = MutableStateFlow(prefs.getLong(PlaybackService.KEY_SLEEP_END, 0L))
     val sleepEndsAt: StateFlow<Long> = _sleepEndsAt.asStateFlow()
+    private val _saveMainAudioPositions = MutableStateFlow(
+        prefs.getBoolean(PlaybackService.KEY_SAVE_MAIN_POSITIONS, true)
+    )
+    val saveMainAudioPositions: StateFlow<Boolean> = _saveMainAudioPositions.asStateFlow()
     private val _artworkPath = MutableStateFlow<String?>(lastTrackPrefs.getString("artwork_path", null))
     val artworkPath: StateFlow<String?> = _artworkPath.asStateFlow()
     private val _muted = MutableStateFlow(false)
@@ -91,7 +95,9 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     private var pollJob: Job? = null
     private var savedVolume = 1f
     private var playbackBuildJob: Job? = null
+    private var audioScanJob: Job? = null
     private var playRequestVersion = 0L
+    private val KEY_LAST_AUDIO_SCAN = "last_audio_scan_at"
 
     init {
         viewModelScope.launch {
@@ -216,10 +222,20 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun scanLibrary() = viewModelScope.launch {
-        runCatching { repository.scanDevice() }
-            .onSuccess { _message.value = "تم تحديث المكتبة: $it ملف" }
-            .onFailure { _message.value = "تعذر قراءة الملفات الصوتية: ${it.localizedMessage ?: "خطأ غير معروف"}" }
+    fun scanLibrary(force: Boolean = false) {
+        if (audioScanJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val lastScan = prefs.getLong(KEY_LAST_AUDIO_SCAN, 0L)
+        if (!force && lastScan > 0L && now - lastScan < 15 * 60_000L) return
+        audioScanJob = viewModelScope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) { repository.scanDevice() }
+                prefs.edit().putLong(KEY_LAST_AUDIO_SCAN, System.currentTimeMillis()).apply()
+                _message.value = "تم تحديث المكتبة: $count ملف"
+            } catch (e: Exception) {
+                _message.value = "تعذر قراءة الملفات الصوتية: ${e.localizedMessage ?: "خطأ غير معروف"}"
+            }
+        }
     }
 
     fun importUris(uris: List<Uri>) = viewModelScope.launch {
@@ -229,6 +245,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun savedPositionFor(track: AudioTrackEntity): Long {
+        if (track.durationMs < 3_600_000L && !_saveMainAudioPositions.value) return 0L
         val key = "pos_${track.uri}"
         val stored = if (lastTrackPrefs.contains(key)) lastTrackPrefs.getLong(key, 0L)
                      else track.lastPositionMs
@@ -239,6 +256,10 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
 
     // Shared persistence entry point for seek bar, skip, pause and track transitions.
     private fun saveTrackPosition(uri: String, positionMs: Long) {
+        val track = _currentTrack.value?.takeIf { it.uri == uri }
+            ?: tracks.value.firstOrNull { it.uri == uri }
+        val saveAllowed = track == null || track.durationMs >= 3_600_000L || _saveMainAudioPositions.value
+        if (!saveAllowed) return
         val safe = positionMs.coerceAtLeast(0L)
         lastTrackPrefs.edit()
             .putLong("pos_$uri", safe)
@@ -256,6 +277,33 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.updatePosition(uri, safe) }
+        }
+    }
+
+    fun setSaveMainAudioPositions(enabled: Boolean) {
+        _saveMainAudioPositions.value = enabled
+        prefs.edit().putBoolean(PlaybackService.KEY_SAVE_MAIN_POSITIONS, enabled).apply()
+        if (!enabled) {
+            val editor = lastTrackPrefs.edit()
+            tracks.value.filter { it.durationMs < 3_600_000L }
+                .forEach { editor.remove("pos_${it.uri}") }
+            val current = _currentTrack.value
+            val last = _lastSavedTrack.value
+            if (current != null && current.durationMs < 3_600_000L) {
+                _currentTrack.value = current.copy(lastPositionMs = 0L)
+            }
+            if (last != null && last.durationMs < 3_600_000L) {
+                _lastSavedTrack.value = last.copy(lastPositionMs = 0L)
+            }
+            val storedLastUri = lastTrackPrefs.getString(LAST_TRACK_KEY, null)
+            val storedLastTrack = tracks.value.firstOrNull { it.uri == storedLastUri }
+            if (storedLastTrack != null && storedLastTrack.durationMs < 3_600_000L) {
+                editor.putLong(LAST_POS_KEY, 0L)
+            }
+            editor.apply()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { repository.clearMainTrackPositions() }
+            }
         }
     }
 

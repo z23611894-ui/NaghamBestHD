@@ -35,6 +35,9 @@ interface AudioDao {
     @Query("UPDATE audio_tracks SET lastPositionMs = :positionMs WHERE uri = :uri")
     suspend fun updatePosition(uri: String, positionMs: Long)
 
+    @Query("UPDATE audio_tracks SET lastPositionMs = 0 WHERE durationMs < 3600000")
+    suspend fun clearMainTrackPositions()
+
     @Query("UPDATE audio_tracks SET metadataDateMs = :dateMs, metadataChecked = 1 WHERE uri = :uri")
     suspend fun updateMetadataDate(uri: String, dateMs: Long?)
 

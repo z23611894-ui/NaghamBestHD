@@ -110,6 +110,8 @@ fun VideoApp(viewModel: VideoViewModel) {
     val snackbar = remember { SnackbarHostState() }
 
     var page by rememberSaveable { mutableStateOf("videos") }
+    var playerReturnPage by rememberSaveable { mutableStateOf("videos") }
+    var playerReturnFolderKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFolderKey by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable { mutableStateOf("modified") }
@@ -167,10 +169,21 @@ fun VideoApp(viewModel: VideoViewModel) {
         }
     }
 
+    val leaveVideoPlayer = {
+        viewModel.onPlayerScreenClosed()
+        if (playerReturnPage == "folders") {
+            selectedFolderKey = playerReturnFolderKey
+            page = "folders"
+        } else {
+            selectedFolderKey = null
+            page = "videos"
+        }
+    }
+
     BackHandler(enabled = mediaListOpen || page == "player" || page == "logs" || selectedFolderKey != null) {
         when {
             mediaListOpen -> mediaListOpen = false
-            page == "player" -> { viewModel.onPlayerScreenClosed(); page = "videos" }
+            page == "player" -> leaveVideoPlayer()
             page == "logs" -> page = "videos"
             selectedFolderKey != null -> selectedFolderKey = null
         }
@@ -296,7 +309,7 @@ fun VideoApp(viewModel: VideoViewModel) {
             if (page != "player" && page != "logs") {
                 NavigationBar(containerColor = Color(0xFF100D1E), contentColor = SoftText) {
                     NavigationBarItem(
-                        selected = false, onClick = { if (lastVideo != null) { viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
+                        selected = false, onClick = { if (lastVideo != null) { playerReturnPage = "videos"; playerReturnFolderKey = null; viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
                         icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
                         enabled = lastVideo != null,
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
@@ -350,7 +363,7 @@ fun VideoApp(viewModel: VideoViewModel) {
             when (page) {
                 "player" -> VideoPlayerScreen(
                     viewModel = viewModel,
-                    onBack = { viewModel.onPlayerScreenClosed(); page = "videos" },
+                    onBack = leaveVideoPlayer,
                     onSettings = { settingsOpen = true },
                     playlistOpen = mediaListOpen,
                     onOpenPlaylist = { mediaListOpen = true }
@@ -371,7 +384,7 @@ fun VideoApp(viewModel: VideoViewModel) {
                             VideoList(
                                 list = selectedFolder.items.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) },
                                 state = folderVideoListState,
-                                onOpen = { viewModel.playVideo(it, selectedFolder.items); page = "player" },
+                                onOpen = { playerReturnPage = "folders"; playerReturnFolderKey = selectedFolderKey; viewModel.playVideo(it, selectedFolder.items); page = "player" },
                                 onActions = { pendingActions = listOf(it) },
                                 gridView = gridView
                             )
@@ -402,7 +415,7 @@ fun VideoApp(viewModel: VideoViewModel) {
                         ) else VideoList(
                             list = filteredVideos,
                             state = mainVideoListState,
-                            onOpen = { viewModel.playVideo(it, filteredVideos); page = "player" },
+                            onOpen = { playerReturnPage = "videos"; playerReturnFolderKey = null; viewModel.playVideo(it, filteredVideos); page = "player" },
                             onActions = { pendingActions = listOf(it) },
                             gridView = gridView
                         )

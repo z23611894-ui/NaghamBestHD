@@ -45,12 +45,14 @@ object AppDiagnosticsRecorder {
     private var monitorTask: ScheduledFuture<*>? = null
 
     fun recordUserAction(context: Context, action: String) {
+        if (!isEnabled(context)) return
         appContext = context.applicationContext
         lastUserAction = action.take(240)
         lastUserActionAtMs = SystemClock.uptimeMillis()
     }
 
     fun recordEvent(context: Context, category: String, message: String, throwable: Throwable? = null) {
+        if (!isEnabled(context)) return
         val app = context.applicationContext
         val detail = if (throwable != null) message + "\n" + throwable.stackTraceToString() else message
         runCatching {
@@ -78,6 +80,7 @@ object AppDiagnosticsRecorder {
 
     @Synchronized
     fun startMainThreadJankMonitor(context: Context, thresholdMs: Long = 120L) {
+        if (!isEnabled(context)) { stopMainThreadJankMonitor(); return }
         if (running) return
         appContext = context.applicationContext
         running = true
@@ -166,6 +169,10 @@ object AppDiagnosticsRecorder {
         if (updated.size == entries.size) false
         else { file.writeText(updated.joinToString("\n") + if (updated.isEmpty()) "" else "\n", Charsets.UTF_8); true }
     }
+
+    private fun isEnabled(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences("nagham_prefs", Context.MODE_PRIVATE)
+        .getBoolean("error_logging_enabled", false)
 
     fun clearLogs(context: Context) = synchronized(fileLock) {
         val file = getLogFile(context)
