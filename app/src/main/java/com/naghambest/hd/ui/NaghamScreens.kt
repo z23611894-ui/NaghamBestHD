@@ -115,8 +115,8 @@ private val NaghamOrangeBrush = Brush.verticalGradient(
     listOf(Color(0xFF15213A), Color(0xFF98512E), Color(0xFFD98745))
 )
 private val NaghamOrangeBorder = Color(0xFFE0A15D)
-private val audioArtworkDispatcher = Dispatchers.IO.limitedParallelism(2)
-private val audioArtworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
+private val audioArtworkDispatcher = Dispatchers.IO.limitedParallelism(1)
+private val audioArtworkCache = object : LruCache<String, Bitmap>(8 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
 }
 private val audioArtworkMisses = LruCache<String, Boolean>(512)
@@ -195,6 +195,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val sleepEndsAt by viewModel.sleepEndsAt.collectAsState()
     val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
+    var playerReturnPage by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var playlistOpen by rememberSaveable { mutableStateOf(false) }
     var showFavorites by rememberSaveable { mutableStateOf(false) }
@@ -227,9 +228,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         }
     }
     val mainLibraryTracks = remember(libraryTracks, showFavorites) {
-        libraryTracks.filter {
-            it.durationMs < 3_600_000L && (!showFavorites || it.isFavorite)
-        }
+        libraryTracks.filter { !showFavorites || it.isFavorite }
     }
     val summaryTracks = remember(libraryTracks, showFavorites) {
         libraryTracks.filter {
@@ -256,6 +255,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         when {
             playlistOpen -> playlistOpen = false
             settingsOpen -> settingsOpen = false
+            else if (page == AppPage.PLAYER) page = playerReturnPage
             else -> page = AppPage.LIBRARY
         }
     }
@@ -276,10 +276,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 AppPage.LIBRARY -> LibraryScreen(
                     listState = libraryListState,
                     tracks = mainLibraryTracks,
-                    allCount = tracks.count { it.durationMs < 3_600_000L },
-                    favoriteCount = tracks.count {
-                        it.durationMs < 3_600_000L && it.isFavorite
-                    },
+                    allCount = tracks.size,
+                    favoriteCount = tracks.count { it.isFavorite },
                     showFavorites = showFavorites,
                     onToggleFavorites = { showFavorites = !showFavorites },
                     onFavorite = viewModel::toggleFavorite,
@@ -294,17 +292,17 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSearch = { search = it },
                     onSort = selectSort,
                     onSettings = { settingsOpen = true },
-                    onTrackClick = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue); page = AppPage.PLAYER },
+                    onTrackClick = { selected -> playerReturnPage = AppPage.LIBRARY; viewModel.playTrack(selected, visiblePlaybackQueue); page = AppPage.PLAYER },
                     onDelete = viewModel::trashTrack,
                     onDuplicates = viewModel::removeDuplicates,
                     onTrash = { page = AppPage.TRASH },
                     onConverter = { page = AppPage.CONVERTER },
                     onResume = {
-                        (current ?: lastSavedTrack)?.let { viewModel.playTrack(it, visiblePlaybackQueue); page = AppPage.PLAYER }
+                        (current ?: lastSavedTrack)?.let { playerReturnPage = AppPage.LIBRARY; viewModel.playTrack(it, visiblePlaybackQueue); page = AppPage.PLAYER }
                     },
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
-                    onOpenPlayer = { page = AppPage.PLAYER },
+                    onOpenPlayer = { playerReturnPage = AppPage.LIBRARY; page = AppPage.PLAYER },
                     onVideo = { context.startActivity(Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)) },
                     onSummaries = { page = AppPage.SUMMARIES }
                 )
@@ -314,7 +312,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     current = current,
                     onBack = { page = AppPage.LIBRARY },
                     onTrackClick = { selected ->
-                        viewModel.playTrack(selected, playbackQueue)
+                        playerReturnPage = AppPage.SUMMARIES
+                        viewModel.playTrack(selected, summaryTracks)
                         page = AppPage.PLAYER
                     },
                     onDelete = viewModel::trashTrack,
@@ -323,10 +322,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
-                    tracks = visiblePlaybackQueue,
+                    tracks = if (playerReturnPage == AppPage.SUMMARIES) summaryTracks else visiblePlaybackQueue,
                     current = current,
                     libraryCount = tracks.size,
-                    onLibrary = { page = AppPage.LIBRARY },
+                    onLibrary = { page = playerReturnPage },
                     onSettings = { settingsOpen = true },
                     onPlaylist = { playlistOpen = true },
                     onArtwork = { artworkLauncher.launch("image/*") },
@@ -875,7 +874,7 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
         val cached = audioArtworkCache.get(track.uri)
         if (cached != null) {
             value = cached.asImageBitmap()
-        } else if (!audioArtworkMisses.get(track.uri) == true) {
+        } else if (audioArtworkMisses.get(track.uri) != true) {
             val decoded = withContext(audioArtworkDispatcher) {
                 val retriever = MediaMetadataRetriever()
                 try {
@@ -1277,14 +1276,14 @@ private fun PlayerScreen(
                     androidx.compose.foundation.Image(
                         artworkBitmap, "غلاف المقطع",
                         Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                 } else {
                     androidx.compose.foundation.Image(
                         painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
                         contentDescription = "غلاف موسيقي",
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
@@ -1547,6 +1546,7 @@ private fun SettingsSheet(
     val skip by viewModel.skipSeconds.collectAsState()
     val sleepEnd by viewModel.sleepEndsAt.collectAsState()
     val removingDuplicates by viewModel.isRemovingDuplicates.collectAsState()
+    val saveMainAudioPositions by viewModel.saveMainAudioPositions.collectAsState()
     val context = LocalContext.current
     var sleepNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(sleepEnd) {
@@ -1668,6 +1668,20 @@ private fun SettingsSheet(
                     Spacer(Modifier.width(5.dp))
                     Text("فحص وإزالة الملفات المكررة", fontSize = 11.sp)
                 }
+            }
+        }
+
+        SettingsSection("حفظ موضع التشغيل", Icons.Default.History) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("حفظ موضع ملفات القائمة الرئيسية", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("عند التفعيل يُحفظ موضع كل ملف بدقة. الملخصات تحفظ مواضعها دائماً.", color = TextMuted, fontSize = 10.sp)
+                }
+                Switch(
+                    checked = saveMainAudioPositions,
+                    onCheckedChange = viewModel::setSaveMainAudioPositions,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Obsidian, checkedTrackColor = Champagne)
+                )
             }
         }
 
@@ -1839,6 +1853,9 @@ private fun SettingsSheet(
                     onCheckedChange = {
                         errorLoggingEnabled = it
                         CrashHandler.setEnabled(context, it)
+                        com.nagham.videoplayer.CrashLogger.setEnabled(context, it)
+                        if (it) com.nagham.diagnostics.AppDiagnosticsRecorder.startMainThreadJankMonitor(context)
+                        else com.nagham.diagnostics.AppDiagnosticsRecorder.stopMainThreadJankMonitor()
                     },
                     colors = SwitchDefaults.colors(checkedThumbColor = Obsidian, checkedTrackColor = Champagne)
                 )

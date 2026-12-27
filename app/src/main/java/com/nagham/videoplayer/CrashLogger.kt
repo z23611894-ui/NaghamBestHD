@@ -22,7 +22,7 @@ object CrashLogger {
     private val writer = Executors.newSingleThreadExecutor { task -> Thread(task, "Nagham-Video-Log-IO").apply { isDaemon = true } }
 
     fun enabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, true)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, false)
 
     fun setEnabled(context: Context, value: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ENABLED, value).apply()

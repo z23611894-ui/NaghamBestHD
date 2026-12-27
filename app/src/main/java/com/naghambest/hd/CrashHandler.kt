@@ -16,7 +16,7 @@ object CrashHandler {
     private const val KEY_ENABLED = "error_logging_enabled"
 
     fun isEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+        return context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
@@ -37,6 +37,7 @@ object CrashHandler {
     }
 
     private fun saveCrash(context: Context, throwable: Throwable, tag: String = "CRASH") {
+        if (!isEnabled(context)) return
         try {
             val sw = StringWriter()
             throwable.printStackTrace(PrintWriter(sw))

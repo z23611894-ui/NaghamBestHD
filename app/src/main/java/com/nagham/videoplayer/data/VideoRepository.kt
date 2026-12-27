@@ -59,8 +59,8 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                 val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
                 val name = c.getString(nameCol)?.ifBlank { null } ?: "فيديو"
                 val old = previous[uri]
-                val parsed = parseEpisode(name)
                 val path = if (pathCol >= 0) c.getString(pathCol).orEmpty() else ""
+                val parsed = VideoGrouping.parseEpisode(name, path)
                 val item = VideoTrackEntity(
                     uri = uri,
                     title = name.substringBeforeLast('.', name).ifBlank { name },
@@ -70,7 +70,7 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                     dateAddedSec = c.getLong(addedCol).coerceAtLeast(0L),
                     dateModifiedSec = c.getLong(modifiedCol).coerceAtLeast(0L),
                     relativePath = if (Build.VERSION.SDK_INT >= 29) path else path.substringBeforeLast('/', ""),
-                    seriesKey = parsed?.let { "series:${normalize(it.first)}" }.orEmpty(),
+                    seriesKey = parsed?.let { "series:${VideoGrouping.normalizeKey(it.first)}" }.orEmpty(),
                     seriesTitle = parsed?.first.orEmpty(),
                     seasonNumber = parsed?.second ?: 0,
                     episodeNumber = parsed?.third ?: -1,
@@ -103,7 +103,7 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                 if (old != null) return@runCatching
                 val name = displayName(uri) ?: "video-${System.currentTimeMillis()}"
                 val meta = readMetadata(uri)
-                val parsed = parseEpisode(name)
+                val parsed = VideoGrouping.parseEpisode(name, "مضاف يدوياً")
                 dao.upsert(VideoTrackEntity(
                     uri = uri.toString(),
                     title = name.substringBeforeLast('.', name),
@@ -113,7 +113,7 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
                     dateAddedSec = System.currentTimeMillis() / 1000,
                     dateModifiedSec = System.currentTimeMillis() / 1000,
                     relativePath = "مضاف يدوياً",
-                    seriesKey = parsed?.let { "series:${normalize(it.first)}" }.orEmpty(),
+                    seriesKey = parsed?.let { "series:${VideoGrouping.normalizeKey(it.first)}" }.orEmpty(),
                     seriesTitle = parsed?.first.orEmpty(),
                     seasonNumber = parsed?.second ?: 0,
                     episodeNumber = parsed?.third ?: -1,
@@ -292,22 +292,3 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
         "mkv" -> "video/x-matroska"; "webm" -> "video/webm"; "mov" -> "video/quicktime"; "3gp" -> "video/3gpp"; else -> "video/mp4"
     }
 
-    private fun parseEpisode(raw: String): Triple<String, Int, Int>? {
-        val name = normalizeDigits(raw.substringBeforeLast('.', raw)).trim()
-        val patterns = listOf(
-            Regex("(?i)^(.*?)[ ._-]+S(\\d{1,2})[ ._-]*E(\\d{1,3}).*$"),
-            Regex("(?i)^(.*?)[ ._-]+(\\d{1,2})x(\\d{1,3}).*$"),
-            Regex("(?i)^(.*?)\\bSeason[ ._-]*(\\d{1,2})[ ._-]*Episode[ ._-]*(\\d{1,3}).*$")
-        )
-        patterns.forEach { r ->
-            val m = r.matchEntire(name) ?: return@forEach
-            val title = m.groupValues[1].replace(Regex("[._-]+"), " ").trim()
-            val season = m.groupValues[2].toIntOrNull() ?: return@forEach
-            val episode = m.groupValues[3].toIntOrNull() ?: return@forEach
-            if (title.length >= 2) return Triple(title, season, episode)
-        }
-        return null
-    }
-    private fun normalize(s: String): String = normalizeDigits(s).lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "")
-    private fun normalizeDigits(s: String): String = buildString { s.forEach { c -> append(when(c) { in '٠'..'٩' -> '0' + (c-'٠'); in '۰'..'۹' -> '0' + (c-'۰'); else -> c }) } }
-}
