@@ -291,4 +291,4 @@ class VideoRepository(private val context: Context, private val dao: VideoDao) {
     private fun mimeForName(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "mkv" -> "video/x-matroska"; "webm" -> "video/webm"; "mov" -> "video/quicktime"; "3gp" -> "video/3gpp"; else -> "video/mp4"
     }
-
+}

@@ -255,7 +255,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         when {
             playlistOpen -> playlistOpen = false
             settingsOpen -> settingsOpen = false
-            else if (page == AppPage.PLAYER) page = playerReturnPage
+            page == AppPage.PLAYER -> page = playerReturnPage
             else -> page = AppPage.LIBRARY
         }
     }
