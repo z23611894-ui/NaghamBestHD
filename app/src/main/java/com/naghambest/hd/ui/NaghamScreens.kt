@@ -90,6 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 
 
 import kotlinx.coroutines.withContext
@@ -668,6 +669,7 @@ private fun LibraryScreen(
     onSummaries: () -> Unit
 ) {
     val context = LocalContext.current
+    val allowArtworkLoad = rememberArtworkLoadingAllowed(listState)
     LaunchedEffect(listState) {
         var observedScroll = false
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
@@ -713,6 +715,7 @@ private fun LibraryScreen(
                             AudioRow(
                                 track = item,
                                 isCurrent = item.uri == current?.uri,
+                                allowArtworkLoad = allowArtworkLoad,
                                 onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "اختيار ملف صوتي رقم ${item.trackNumber}: ${item.title}"); onTrackClick(item) },
                                 onDelete = { onDelete(item) },
                                 onFavorite = { onFavorite(item) },
@@ -843,6 +846,7 @@ private fun SummaryScreen(
     onFavorite: (AudioTrackEntity) -> Unit,
     onRename: (String, String) -> Unit
 ) {
+    val allowArtworkLoad = rememberArtworkLoadingAllowed(listState)
     Column(
         Modifier.fillMaxSize().statusBarsPadding()
             .padding(horizontal = 12.dp).padding(bottom = 72.dp)
@@ -883,6 +887,7 @@ private fun SummaryScreen(
                         AudioRow(
                             track = item,
                             isCurrent = item.uri == current?.uri,
+                            allowArtworkLoad = allowArtworkLoad,
                             onClick = { onTrackClick(item) },
                             onDelete = { onDelete(item) },
                             onFavorite = { onFavorite(item) },
@@ -1035,12 +1040,36 @@ private fun QuickAction(
 }
 
 @Composable
-private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier) {
+private fun rememberArtworkLoadingAllowed(listState: LazyListState): Boolean {
+    var allowed by remember(listState) { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (scrolling) {
+                    allowed = false
+                } else {
+                    delay(350L)
+                    if (!listState.isScrollInProgress) allowed = true
+                }
+            }
+    }
+    return allowed
+}
+
+@Composable
+private fun AudioArtwork(
+    track: AudioTrackEntity,
+    modifier: Modifier = Modifier,
+    allowLoad: Boolean = true
+) {
     val context = LocalContext.current
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,
-        key1 = track.uri
+        key1 = track.uri,
+        key2 = allowLoad
     ) {
+        if (!allowLoad) return@produceState
         val cached = audioArtworkCache.get(track.uri)
         if (cached != null) {
             value = cached.asImageBitmap()
@@ -1089,7 +1118,15 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit, onRename: (String) -> Unit) {
+private fun AudioRow(
+    track: AudioTrackEntity,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    onFavorite: () -> Unit,
+    onRename: (String) -> Unit,
+    allowArtworkLoad: Boolean = true
+) {
     val numberLabel = remember(track.trackNumber) { "ملف صوتي رقم ${track.trackNumber}" }
     val compactTitle = remember(track.title) { if (track.title.length > 256) track.title.take(256).trimEnd() + "…" else track.title }
     val positionLabel = remember(track.lastPositionMs) { if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد" }
@@ -1108,7 +1145,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
                 .border(0.8.dp, Champagne, RoundedCornerShape(11.dp)),
             contentAlignment = Alignment.Center
         ) {
-            AudioArtwork(track, Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)))
+            AudioArtwork(track, Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)), allowLoad = allowArtworkLoad)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

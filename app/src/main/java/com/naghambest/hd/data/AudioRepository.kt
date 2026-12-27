@@ -77,6 +77,7 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
             projection += MediaStore.Audio.Media.DATA
         }
         val found = mutableListOf<AudioTrackEntity>()
+        var scannedCount = 0
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         context.contentResolver.query(
             collection,
@@ -95,6 +96,7 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
                 cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
             else cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
             while (cursor.moveToNext()) {
+                scannedCount++
                 val id = cursor.getLong(idCol)
                 val uri = ContentUris.withAppendedId(collection, id).toString()
                 val old = previous[uri]
@@ -105,7 +107,7 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
                 val relPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) rawPath else rawPath.substringBeforeLast('/', "")
                 val added = cursor.getLong(addedCol)
                 val modified = cursor.getLong(modifiedCol)
-                found += AudioTrackEntity(
+                val item = AudioTrackEntity(
                     uri = uri,
                     title = name.substringBeforeLast('.', name).ifBlank { name },
                     durationMs = duration,
@@ -122,10 +124,11 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
                     isFavorite = old?.isFavorite ?: false,
                     trackNumber = old?.trackNumber?.takeIf { it > 0 } ?: nextTrackNumber++
                 )
+                if (item != old) found += item
             }
         }
         if (found.isNotEmpty()) dao.upsertAll(found)
-        found.size
+        scannedCount
     }
 
     suspend fun importUri(uri: Uri): AudioTrackEntity = withContext(Dispatchers.IO) {
