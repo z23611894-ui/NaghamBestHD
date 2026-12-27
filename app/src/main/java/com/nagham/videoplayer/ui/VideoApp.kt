@@ -53,6 +53,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,6 +125,7 @@ fun VideoApp(viewModel: VideoViewModel) {
     var sortMenu by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var mediaListOpen by rememberSaveable { mutableStateOf(false) }
+    var videoMoreMenuExpanded by remember { mutableStateOf(false) }
     val mainVideoListState = rememberLazyListState()
     val folderVideoListState = rememberLazyListState()
     var pendingActions by remember { mutableStateOf<List<VideoTrackEntity>?>(null) }
@@ -309,14 +314,16 @@ fun VideoApp(viewModel: VideoViewModel) {
             if (page != "player" && page != "logs") {
                 NavigationBar(containerColor = Color(0xFF100D1E), contentColor = SoftText) {
                     NavigationBarItem(
-                        selected = false, onClick = { if (lastVideo != null) { playerReturnPage = "videos"; playerReturnFolderKey = null; viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
-                        icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
-                        enabled = lastVideo != null,
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
-                    )
-                    NavigationBarItem(
-                        selected = page == "videos", onClick = { page = "videos"; selectedFolderKey = null },
-                        icon = { Icon(Icons.Default.VideoLibrary, null) }, label = { Text("الفيديوهات", fontSize = 9.sp) },
+                        selected = false,
+                        onClick = {
+                            val host = context.findActivity()
+                            val musicIntent = Intent(context, com.naghambest.hd.MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            if (host != null) { host.startActivity(musicIntent); host.finish() }
+                            else { musicIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); context.startActivity(musicIntent) }
+                        },
+                        icon = { Icon(Icons.Default.MusicNote, null) },
+                        label = { Text("الموسيقى", fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
                     )
                     NavigationBarItem(
@@ -325,35 +332,29 @@ fun VideoApp(viewModel: VideoViewModel) {
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
                     )
                     NavigationBarItem(
-                        selected = page == "trash", onClick = { page = "trash"; selectedFolderKey = null },
-                        icon = { Icon(Icons.Default.DeleteSweep, null) }, label = { Text("السلة", fontSize = 9.sp) },
+                        selected = videoMoreMenuExpanded, onClick = { videoMoreMenuExpanded = true },
+                        icon = {
+                            Box {
+                                Icon(Icons.Default.MoreHoriz, null)
+                                DropdownMenu(expanded = videoMoreMenuExpanded, onDismissRequest = { videoMoreMenuExpanded = false }) {
+                                    DropdownMenuItem(text = { Text("سلة الفيديو") }, leadingIcon = { Icon(Icons.Default.DeleteSweep, null) }, onClick = { videoMoreMenuExpanded = false; page = "trash"; selectedFolderKey = null })
+                                    DropdownMenuItem(text = { Text("سجلات الأخطاء") }, leadingIcon = { Icon(Icons.Default.BugReport, null) }, onClick = { videoMoreMenuExpanded = false; page = "logs" })
+                                }
+                            }
+                        },
+                        label = { Text("المزيد", fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
                     )
                     NavigationBarItem(
-                        selected = false,
-                        onClick = {
-                            val host = context.findActivity()
-                            val musicIntent = Intent(
-                                context,
-                                com.naghambest.hd.MainActivity::class.java
-                            ).addFlags(
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            )
-                            if (host != null) {
-                                host.startActivity(musicIntent)
-                                host.finish()
-                            } else {
-                                musicIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(musicIntent)
-                            }
-                        },
-                        icon = { Icon(Icons.Default.MusicNote, null) },
-                        label = { Text("الموسيقى", fontSize = 9.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Accent,
-                            selectedTextColor = Accent,
-                            indicatorColor = CardRaised
-                        )
+                        selected = false, onClick = { if (lastVideo != null) { playerReturnPage = "videos"; playerReturnFolderKey = null; viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
+                        enabled = lastVideo != null,
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
+                    )
+                    NavigationBarItem(
+                        selected = page == "videos", onClick = { page = "videos"; selectedFolderKey = null },
+                        icon = { Icon(Icons.Default.VideoLibrary, null) }, label = { Text("الفيديو", fontSize = 9.sp) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised)
                     )
                 }
             }
@@ -478,12 +479,15 @@ private fun VideoList(
     val diagnosticContext = LocalContext.current
     val gridState = rememberLazyGridState()
     LaunchedEffect(state, list, gridView, gridState) {
-        var previousIndex = state.firstVisibleItemIndex
-        snapshotFlow { if (gridView) gridState.firstVisibleItemIndex else state.firstVisibleItemIndex }.collect { index ->
-            if (index != previousIndex) {
-                previousIndex = index
-                val item = list.getOrNull(index)
-                com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, item?.let { "تمرير الفيديو إلى ${it.title}" } ?: "تمرير قائمة الفيديو")
+        var observedScroll = false
+        snapshotFlow { if (gridView) gridState.isScrollInProgress else state.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) {
+                observedScroll = true
+            } else if (observedScroll) {
+                delay(250L)
+                val stillScrolling = if (gridView) gridState.isScrollInProgress else state.isScrollInProgress
+                if (!stillScrolling) com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(diagnosticContext, "تمرير مكتبة الفيديو")
+                observedScroll = false
             }
         }
     }
@@ -521,7 +525,15 @@ private fun VideoList(
 @Composable
 private fun VideoFastScroller(state: LazyListState, itemCount: Int, modifier: Modifier = Modifier) {
     if (itemCount < 2) return
-    val scope = rememberCoroutineScope()
+    var requestedIndex by remember(state, itemCount) { mutableIntStateOf(-1) }
+    LaunchedEffect(state, itemCount) {
+        snapshotFlow { requestedIndex }.conflate().collect { target ->
+            if (target in 0 until itemCount) {
+                delay(16L)
+                state.scrollToItem(target)
+            }
+        }
+    }
     val progress by remember(state, itemCount) {
         derivedStateOf {
             val visible = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
@@ -538,11 +550,17 @@ private fun VideoFastScroller(state: LazyListState, itemCount: Int, modifier: Mo
         val minimumThumb = minOf(28.dp, maxHeight)
         val thumbHeight = (maxHeight * visibleFraction).coerceIn(minimumThumb, maxHeight)
         Box(Modifier.fillMaxSize().pointerInput(state, itemCount) {
-            detectVerticalDragGestures(onVerticalDrag = { change, _ ->
-                change.consume()
-                val fraction = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                scope.launch { state.scrollToItem(((itemCount - 1) * fraction).toInt().coerceIn(0, itemCount - 1)) }
-            })
+            detectVerticalDragGestures(
+                onDragStart = { point ->
+                    val fraction = (point.y / size.height.toFloat()).coerceIn(0f, 1f)
+                    requestedIndex = ((itemCount - 1) * fraction).toInt().coerceIn(0, itemCount - 1)
+                },
+                onVerticalDrag = { change, _ ->
+                    change.consume()
+                    val fraction = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                    requestedIndex = ((itemCount - 1) * fraction).toInt().coerceIn(0, itemCount - 1)
+                }
+            )
         })
         Box(Modifier.align(Alignment.Center).fillMaxHeight().width(2.dp).clip(CircleShape).background(Color(0x665C5474)))
         Box(Modifier.align(Alignment.TopCenter).offset(y = (maxHeight - thumbHeight) * progress)
@@ -573,7 +591,10 @@ private fun VideoGridFastScroller(
         }
     }
     LaunchedEffect(requestedIndex, itemCount) {
-        if (requestedIndex in 0 until itemCount) state.scrollToItem(requestedIndex)
+        if (requestedIndex in 0 until itemCount) {
+            delay(16L)
+            state.scrollToItem(requestedIndex)
+        }
     }
     BoxWithConstraints(modifier.fillMaxHeight().width(18.dp)) {
         val thumbHeight = (maxHeight * visibleFraction).coerceIn(minOf(28.dp, maxHeight), maxHeight)
@@ -791,11 +812,31 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
     }
     var skipText by remember(skip) { mutableStateOf(skip.toString()) }
     var sleepText by remember { mutableStateOf("30") }
+    val settingsScrollState = rememberScrollState()
+    val stopBottomOverscroll = remember(settingsScrollState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val atBottom = settingsScrollState.maxValue > 0 && settingsScrollState.value >= settingsScrollState.maxValue
+                val atTop = settingsScrollState.value <= 0
+                val blocked = (atBottom && available.y > 0f) || (atTop && available.y < 0f)
+                return if (blocked) Offset(0f, available.y) else Offset.Zero
+            }
+            override suspend fun onPostFling(
+                consumed: androidx.compose.ui.unit.Velocity,
+                available: androidx.compose.ui.unit.Velocity
+            ): androidx.compose.ui.unit.Velocity {
+                val atBottom = settingsScrollState.maxValue > 0 && settingsScrollState.value >= settingsScrollState.maxValue
+                val atTop = settingsScrollState.value <= 0
+                return if ((atBottom && available.y > 0f) || (atTop && available.y < 0f)) available
+                else androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onClose, containerColor = CardBg, contentColor = SoftText,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Accent) }) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).nestedScroll(stopBottomOverscroll).verticalScroll(settingsScrollState)
             .padding(horizontal = 16.dp).padding(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Text("إعدادات الفيديو", color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             var speedDraft by remember(speed) { mutableFloatStateOf(speed) }
@@ -1076,6 +1117,7 @@ private fun VideoPlayerScreen(
     val position by viewModel.position.collectAsState()
     val duration by viewModel.duration.collectAsState()
     val playing by viewModel.isPlaying.collectAsState()
+    val seeking by viewModel.isSeeking.collectAsState()
     val repeat by viewModel.repeat.collectAsState()
     val audioOnly by viewModel.audioOnly.collectAsState()
     val skip by viewModel.skipSeconds.collectAsState()
@@ -1316,6 +1358,7 @@ private fun VideoPlayerScreen(
                     .padding(horizontal = if (isLandscape) 8.dp else 13.dp, vertical = if (isLandscape) 1.dp else 9.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isLandscape) 0.dp else 6.dp)
             ) {
+                if (seeking) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = AccentPink, trackColor = Color.Transparent)
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

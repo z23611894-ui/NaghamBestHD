@@ -115,6 +115,7 @@ private val NaghamOrangeBrush = Brush.verticalGradient(
     listOf(Color(0xFF15213A), Color(0xFF98512E), Color(0xFFD98745))
 )
 private val NaghamOrangeBorder = Color(0xFFE0A15D)
+private val AudioRowArtworkBrush = Brush.linearGradient(listOf(Color(0xFF17213A), Color(0xFF9B542F), Color(0xFFD98745)))
 private val audioArtworkDispatcher = Dispatchers.IO.limitedParallelism(1)
 private val audioArtworkCache = object : LruCache<String, Bitmap>(8 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -123,6 +124,8 @@ private val audioArtworkMisses = LruCache<String, Boolean>(512)
 
 
 private enum class AppPage { LIBRARY, SUMMARIES, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
+
+private enum class PlaybackSection { MUSIC_MAIN, SUMMARIES }
 
 private enum class SortMode(val title: String, val key: Int) {
     NEWEST_DEVICE("الأحدث تنزيلاً على الهاتف", 0),
@@ -191,6 +194,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val trash by viewModel.trash.collectAsState()
     val current by viewModel.currentTrack.collectAsState()
     val lastSavedTrack by viewModel.lastSavedTrack.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
     val message by viewModel.message.collectAsState()
     val sleepEndsAt by viewModel.sleepEndsAt.collectAsState()
     val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
@@ -200,6 +204,15 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     var playlistOpen by rememberSaveable { mutableStateOf(false) }
     var showFavorites by rememberSaveable { mutableStateOf(false) }
     var miniPlayerCollapsed by rememberSaveable { mutableStateOf(false) }
+    val playbackContextPrefs = remember(context) { context.getSharedPreferences("nagham_playback_context", 0) }
+    var activePlaybackSection by rememberSaveable {
+        mutableStateOf(if (playbackContextPrefs.getString("active_context", "MUSIC_MAIN") == "SUMMARIES") PlaybackSection.SUMMARIES else PlaybackSection.MUSIC_MAIN)
+    }
+    var mainLastTrackUri by rememberSaveable { mutableStateOf<String?>(playbackContextPrefs.getString("last_main_uri", null)) }
+    var lastSummaryTrackUri by rememberSaveable { mutableStateOf<String?>(playbackContextPrefs.getString("last_summary_uri", null)) }
+    LaunchedEffect(activePlaybackSection) {
+        playbackContextPrefs.edit().putString("active_context", activePlaybackSection.name).apply()
+    }
     val libraryListState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable {
@@ -230,9 +243,37 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val mainLibraryTracks = remember(libraryTracks, showFavorites) {
         libraryTracks.filter { !showFavorites || it.isFavorite }
     }
-    val summaryTracks = remember(libraryTracks, showFavorites) {
-        libraryTracks.filter {
+    val summaryTracks = remember(playbackQueue, showFavorites) {
+        playbackQueue.filter {
             it.durationMs >= 3_600_000L && (!showFavorites || it.isFavorite)
+        }
+    }
+    val mainResumeTrack = remember(playbackQueue, mainLastTrackUri, current, lastSavedTrack, activePlaybackSection, lastSummaryTrackUri) {
+        mainLastTrackUri?.let { uri -> playbackQueue.firstOrNull { it.uri == uri } }
+            ?: if (activePlaybackSection == PlaybackSection.MUSIC_MAIN) {
+                (current ?: lastSavedTrack)?.takeIf { candidate ->
+                    candidate.uri != lastSummaryTrackUri && playbackQueue.any { it.uri == candidate.uri }
+                }
+            } else null
+    }
+    val lastSummaryTrack = remember(summaryTracks, lastSummaryTrackUri, current, lastSavedTrack) {
+        lastSummaryTrackUri?.let { uri -> summaryTracks.firstOrNull { it.uri == uri } }
+            ?: summaryTracks.filter { it.lastPositionMs > 500L }.maxByOrNull { it.lastPositionMs }
+            ?: lastSavedTrack?.takeIf { candidate -> summaryTracks.any { it.uri == candidate.uri } }
+            ?: current?.takeIf { candidate -> summaryTracks.any { it.uri == candidate.uri } }
+    }
+    LaunchedEffect(current?.uri, activePlaybackSection, page) {
+        if (page != AppPage.PLAYER) return@LaunchedEffect
+        val playingTrack = current ?: return@LaunchedEffect
+        when (activePlaybackSection) {
+            PlaybackSection.MUSIC_MAIN -> if (playbackQueue.any { it.uri == playingTrack.uri }) {
+                mainLastTrackUri = playingTrack.uri
+                playbackContextPrefs.edit().putString("last_main_uri", playingTrack.uri).apply()
+            }
+            PlaybackSection.SUMMARIES -> if (summaryTracks.any { it.uri == playingTrack.uri }) {
+                lastSummaryTrackUri = playingTrack.uri
+                playbackContextPrefs.edit().putString("last_summary_uri", playingTrack.uri).apply()
+            }
         }
     }
 
@@ -255,8 +296,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         when {
             playlistOpen -> playlistOpen = false
             settingsOpen -> settingsOpen = false
-            page == AppPage.PLAYER -> page = playerReturnPage
-            else -> page = AppPage.LIBRARY
+            page == AppPage.PLAYER -> page = if (activePlaybackSection == PlaybackSection.SUMMARIES) AppPage.SUMMARIES else AppPage.LIBRARY
+            else -> { activePlaybackSection = PlaybackSection.MUSIC_MAIN; page = AppPage.LIBRARY }
         }
     }
 
@@ -286,32 +327,73 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onHideMiniPlayer = { miniPlayerCollapsed = true },
                     onShowMiniPlayer = { miniPlayerCollapsed = false },
                     current = current,
-                    lastSavedTrack = lastSavedTrack,
+                    resumeTrack = mainResumeTrack,
+                    isPlaying = isPlaying,
+                    onTogglePlayback = viewModel::togglePlayPause,
+                    onNext = { mainResumeTrack?.let { viewModel.nextFrom(it.uri, visiblePlaybackQueue) } },
+                    onPrevious = { mainResumeTrack?.let { viewModel.previousFrom(it.uri, visiblePlaybackQueue) } },
                     sortMode = sortMode,
                     search = search,
                     onSearch = { search = it },
                     onSort = selectSort,
                     onSettings = { settingsOpen = true },
-                    onTrackClick = { selected -> playerReturnPage = AppPage.LIBRARY; viewModel.playTrack(selected, visiblePlaybackQueue); page = AppPage.PLAYER },
+                    onTrackClick = { selected ->
+                        activePlaybackSection = PlaybackSection.MUSIC_MAIN
+                        mainLastTrackUri = selected.uri
+                        playbackContextPrefs.edit().putString("last_main_uri", selected.uri).putString("active_context", PlaybackSection.MUSIC_MAIN.name).apply()
+                        playerReturnPage = AppPage.LIBRARY
+                        viewModel.playTrack(selected, visiblePlaybackQueue)
+                        page = AppPage.PLAYER
+                    },
                     onDelete = viewModel::trashTrack,
                     onDuplicates = viewModel::removeDuplicates,
                     onTrash = { page = AppPage.TRASH },
                     onConverter = { page = AppPage.CONVERTER },
                     onResume = {
-                        (current ?: lastSavedTrack)?.let { playerReturnPage = AppPage.LIBRARY; viewModel.playTrack(it, visiblePlaybackQueue); page = AppPage.PLAYER }
+                        mainResumeTrack?.let { selected ->
+                            activePlaybackSection = PlaybackSection.MUSIC_MAIN
+                            mainLastTrackUri = selected.uri
+                            playbackContextPrefs.edit().putString("last_main_uri", selected.uri).putString("active_context", PlaybackSection.MUSIC_MAIN.name).apply()
+                            playerReturnPage = AppPage.LIBRARY
+                            viewModel.playTrack(selected, visiblePlaybackQueue)
+                            page = AppPage.PLAYER
+                        }
                     },
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
-                    onOpenPlayer = { playerReturnPage = AppPage.LIBRARY; page = AppPage.PLAYER },
+                    onOpenPlayer = {
+                        activePlaybackSection = PlaybackSection.MUSIC_MAIN
+                        mainResumeTrack?.let { selected ->
+                            mainLastTrackUri = selected.uri
+                            playbackContextPrefs.edit().putString("last_main_uri", selected.uri).apply()
+                            if (current?.uri != selected.uri) viewModel.playTrack(selected, visiblePlaybackQueue)
+                        }
+                        playerReturnPage = AppPage.LIBRARY
+                        page = AppPage.PLAYER
+                    },
                     onVideo = { context.startActivity(Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)) },
-                    onSummaries = { page = AppPage.SUMMARIES }
+                    onSummaries = { activePlaybackSection = PlaybackSection.SUMMARIES; page = AppPage.SUMMARIES }
                 )
                 AppPage.SUMMARIES -> SummaryScreen(
                     listState = rememberLazyListState(),
                     tracks = summaryTracks,
-                    current = current,
-                    onBack = { page = AppPage.LIBRARY },
+                    current = current?.takeIf { playing -> summaryTracks.any { it.uri == playing.uri } },
+                    resumeTrack = lastSummaryTrack,
+                    onResumeLast = {
+                        lastSummaryTrack?.let { selected ->
+                            activePlaybackSection = PlaybackSection.SUMMARIES
+                            lastSummaryTrackUri = selected.uri
+                            playbackContextPrefs.edit().putString("last_summary_uri", selected.uri).apply()
+                            playerReturnPage = AppPage.SUMMARIES
+                            viewModel.playTrack(selected, summaryTracks)
+                            page = AppPage.PLAYER
+                        }
+                    },
+                    onBack = { activePlaybackSection = PlaybackSection.MUSIC_MAIN; page = AppPage.LIBRARY },
                     onTrackClick = { selected ->
+                        activePlaybackSection = PlaybackSection.SUMMARIES
+                        lastSummaryTrackUri = selected.uri
+                        playbackContextPrefs.edit().putString("last_summary_uri", selected.uri).putString("active_context", PlaybackSection.SUMMARIES.name).apply()
                         playerReturnPage = AppPage.SUMMARIES
                         viewModel.playTrack(selected, summaryTracks)
                         page = AppPage.PLAYER
@@ -322,10 +404,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
-                    tracks = if (playerReturnPage == AppPage.SUMMARIES) summaryTracks else visiblePlaybackQueue,
+                    tracks = if (activePlaybackSection == PlaybackSection.SUMMARIES) summaryTracks else visiblePlaybackQueue,
                     current = current,
                     libraryCount = tracks.size,
-                    onLibrary = { page = playerReturnPage },
+                    onLibrary = { page = if (activePlaybackSection == PlaybackSection.SUMMARIES) AppPage.SUMMARIES else AppPage.LIBRARY },
                     onSettings = { settingsOpen = true },
                     onPlaylist = { playlistOpen = true },
                     onArtwork = { artworkLauncher.launch("image/*") },
@@ -359,6 +441,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     showFavorites = showFavorites,
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onLibrary = {
+                        activePlaybackSection = PlaybackSection.MUSIC_MAIN
                         page = AppPage.LIBRARY
                         showFavorites = false
                     },
@@ -367,13 +450,31 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                             Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)
                         )
                     },
-                    onSummaries = { page = AppPage.SUMMARIES },
+                    onSummaries = { activePlaybackSection = PlaybackSection.SUMMARIES; page = AppPage.SUMMARIES },
                     onSettings = { settingsOpen = true },
                     onFavorites = {
+                        activePlaybackSection = PlaybackSection.MUSIC_MAIN
                         page = AppPage.LIBRARY
                         showFavorites = true
                     },
-                    onPlayer = { page = AppPage.PLAYER },
+                    onPlayer = {
+                        if (activePlaybackSection == PlaybackSection.SUMMARIES) {
+                            playerReturnPage = AppPage.SUMMARIES
+                            lastSummaryTrack?.let { selected ->
+                                lastSummaryTrackUri = selected.uri
+                                playbackContextPrefs.edit().putString("last_summary_uri", selected.uri).apply()
+                                viewModel.playTrack(selected, summaryTracks)
+                            }
+                        } else {
+                            playerReturnPage = AppPage.LIBRARY
+                            mainResumeTrack?.let { selected ->
+                                mainLastTrackUri = selected.uri
+                                playbackContextPrefs.edit().putString("last_main_uri", selected.uri).apply()
+                                if (current?.uri != selected.uri) viewModel.playTrack(selected, visiblePlaybackQueue)
+                            }
+                        }
+                        page = AppPage.PLAYER
+                    },
                     onTrash = { page = AppPage.TRASH },
                     onDuplicates = viewModel::removeDuplicates,
                     onConverter = { page = AppPage.CONVERTER }
@@ -416,11 +517,22 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             }
         }
         if (playlistOpen) {
+            val playlistTracks = if (activePlaybackSection == PlaybackSection.SUMMARIES) summaryTracks else visiblePlaybackQueue
             AudioPlaylistSheet(
-                tracks = playbackQueue,
+                tracks = playlistTracks,
                 currentUri = current?.uri,
                 onDismiss = { playlistOpen = false },
-                onSelect = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue) },
+                onSelect = { selected ->
+                    if (activePlaybackSection == PlaybackSection.SUMMARIES) {
+                        lastSummaryTrackUri = selected.uri
+                        playbackContextPrefs.edit().putString("last_summary_uri", selected.uri).apply()
+                        viewModel.playTrack(selected, summaryTracks)
+                    } else {
+                        mainLastTrackUri = selected.uri
+                        playbackContextPrefs.edit().putString("last_main_uri", selected.uri).apply()
+                        viewModel.playTrack(selected, visiblePlaybackQueue)
+                    }
+                },
                 onFavorite = viewModel::toggleFavorite,
                 onRename = viewModel::renameTrack,
                 onDelete = viewModel::trashTrack
@@ -533,7 +645,11 @@ private fun LibraryScreen(
     onHideMiniPlayer: () -> Unit,
     onShowMiniPlayer: () -> Unit,
     current: AudioTrackEntity?,
-    lastSavedTrack: AudioTrackEntity? = null,
+    resumeTrack: AudioTrackEntity? = null,
+    isPlaying: Boolean,
+    onTogglePlayback: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
     sortMode: SortMode,
     search: String,
     onSearch: (String) -> Unit,
@@ -552,13 +668,17 @@ private fun LibraryScreen(
     onSummaries: () -> Unit
 ) {
     val context = LocalContext.current
-    LaunchedEffect(listState, tracks) {
-        var previousIndex = listState.firstVisibleItemIndex
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-            if (index != previousIndex) {
-                previousIndex = index
-                val item = tracks.getOrNull(index)
-                com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, item?.let { "تمرير الموسيقى إلى ${it.trackNumber}: ${it.title}" } ?: "تمرير قائمة الموسيقى")
+    LaunchedEffect(listState) {
+        var observedScroll = false
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) {
+                observedScroll = true
+            } else if (observedScroll) {
+                delay(250L)
+                if (!listState.isScrollInProgress) {
+                    com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "تمرير قائمة الموسيقى")
+                }
+                observedScroll = false
             }
         }
     }
@@ -586,7 +706,7 @@ private fun LibraryScreen(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
@@ -608,15 +728,58 @@ private fun LibraryScreen(
                 }
             }
         }
-        if (current != null || lastSavedTrack != null) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 78.dp)
-                    .size(46.dp).clip(CircleShape).background(NaghamOrangeBrush)
-                    .border(1.dp, NaghamOrangeBorder, CircleShape).clickable(onClick = onResume),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.History, "استئناف آخر مقطع", tint = Color.White, modifier = Modifier.size(25.dp))
-            }
+        val miniPlayerTrack = resumeTrack
+        if (showMiniPlayer && miniPlayerTrack != null) {
+            val isMainTrackPlaying = isPlaying && current?.uri == miniPlayerTrack.uri
+            MiniPlayerBar(
+                track = miniPlayerTrack,
+                isPlaying = isMainTrackPlaying,
+                onPrevious = onPrevious,
+                onTogglePlayback = { if (isMainTrackPlaying) onTogglePlayback() else onResume() },
+                onNext = onNext,
+                onOpenPlayer = { if (isMainTrackPlaying) onOpenPlayer() else onResume() },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp).padding(bottom = 88.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerBar(
+    track: AudioTrackEntity,
+    isPlaying: Boolean,
+    onPrevious: () -> Unit,
+    onTogglePlayback: () -> Unit,
+    onNext: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val compactTitle = remember(track.title) { if (track.title.length > 256) track.title.take(256).trimEnd() + "…" else track.title }
+    Row(
+        modifier.fillMaxWidth().height(60.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceDark)
+            .border(1.dp, Color(0xFF30394B), RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpenPlayer)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        AudioArtwork(track, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+            Text(compactTitle, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            Text(if (isPlaying) "قيد التشغيل" else "آخر مقطع صوتي", color = TextMuted, fontSize = 9.sp, maxLines = 1)
+        }
+        IconButton(onClick = onPrevious, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Default.SkipPrevious, "السابق", tint = Champagne, modifier = Modifier.size(20.dp))
+        }
+        IconButton(onClick = onTogglePlayback, modifier = Modifier.size(32.dp)) {
+            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                if (isPlaying) "إيقاف مؤقت" else "تشغيل", tint = Champagne, modifier = Modifier.size(23.dp))
+        }
+        IconButton(onClick = onNext, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Default.SkipNext, "التالي", tint = Champagne, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -672,6 +835,8 @@ private fun SummaryScreen(
     listState: LazyListState,
     tracks: List<AudioTrackEntity>,
     current: AudioTrackEntity?,
+    resumeTrack: AudioTrackEntity?,
+    onResumeLast: () -> Unit,
     onBack: () -> Unit,
     onTrackClick: (AudioTrackEntity) -> Unit,
     onDelete: (AudioTrackEntity) -> Unit,
@@ -696,6 +861,11 @@ private fun SummaryScreen(
                 Text("الملفات التي مدتها ساعة أو أكثر", color = TextMuted, fontSize = 10.sp)
             }
             Text("${tracks.size} ملف", color = TextMuted, fontSize = 10.sp)
+        }
+        if (resumeTrack != null) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
+                ResumeCard(track = resumeTrack, onClick = onResumeLast)
+            }
         }
         if (tracks.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -920,6 +1090,11 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
 
 @Composable
 private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit, onRename: (String) -> Unit) {
+    val numberLabel = remember(track.trackNumber) { "ملف صوتي رقم ${track.trackNumber}" }
+    val compactTitle = remember(track.title) { if (track.title.length > 256) track.title.take(256).trimEnd() + "…" else track.title }
+    val positionLabel = remember(track.lastPositionMs) { if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد" }
+    val durationLabel = remember(track.durationMs) { formatTime(track.durationMs) }
+    val sizeLabel = remember(track.sizeBytes) { formatSize(track.sizeBytes) }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
@@ -929,7 +1104,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
     ) {
         Box(
             Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF17213A), Color(0xFF9B542F), Color(0xFFD98745))))
+                .background(AudioRowArtworkBrush)
                 .border(0.8.dp, Champagne, RoundedCornerShape(11.dp)),
             contentAlignment = Alignment.Center
         ) {
@@ -937,19 +1112,19 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("ملف صوتي رقم ${track.trackNumber}", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-            Text(track.title, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            Text(numberLabel, color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+            Text(compactTitle, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(color = if (track.lastPositionMs > 500L) Color(0xFF26324D) else Color(0xFF182231), shape = RoundedCornerShape(6.dp)) {
                     Text(
-                        if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد",
+                        positionLabel,
                         color = if (track.lastPositionMs > 500L) Champagne else TextMuted,
                         fontSize = 9.sp,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
-                Text(formatTime(track.durationMs), color = TextMuted, fontSize = 9.sp)
-                Text(formatSize(track.sizeBytes), color = TextMuted, fontSize = 9.sp)
+                Text(durationLabel, color = TextMuted, fontSize = 9.sp)
+                Text(sizeLabel, color = TextMuted, fontSize = 9.sp)
             }
         }
         val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -1069,6 +1244,7 @@ private fun rememberCappedNaghamFlingBehavior(): FlingBehavior {
 @Composable
 private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundation.lazy.LazyListState, itemCount: Int) {
     val scope = rememberCoroutineScope()
+    val thumbBrush = remember(Champagne, RoyalGold) { Brush.verticalGradient(listOf(Champagne, RoyalGold)) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var requestedIndex by remember(itemCount) { mutableIntStateOf(0) }
@@ -1123,7 +1299,7 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
             val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
             Box(
                 Modifier.offset(y = available * fraction).width(13.dp).height(35.dp)
-                    .clip(RoundedCornerShape(7.dp)).background(Brush.verticalGradient(listOf(Champagne, RoyalGold)))
+                    .clip(RoundedCornerShape(7.dp)).background(thumbBrush)
                     .border(1.dp, Champagne, RoundedCornerShape(7.dp))
             )
         }
@@ -1562,31 +1738,27 @@ private fun SettingsSheet(
     var emptyLibraryConfirm by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
     val settingsScrollState = rememberScrollState()
-    val density = LocalDensity.current
-    val elasticLimitPx = with(density) { 38.dp.toPx() }
-    var elasticOffset by remember { mutableFloatStateOf(0f) }
-    val elasticConnection = remember(elasticLimitPx) {
+    val stopBottomOverscroll = remember(settingsScrollState) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (available.y != 0f) {
-                    elasticOffset = (elasticOffset + available.y * 0.34f).coerceIn(-elasticLimitPx, elasticLimitPx)
-                }
-                return Offset.Zero
+                val atBottom = settingsScrollState.maxValue > 0 && settingsScrollState.value >= settingsScrollState.maxValue
+                val atTop = settingsScrollState.value <= 0
+                val blocked = (atBottom && available.y > 0f) || (atTop && available.y < 0f)
+                return if (blocked) Offset(0f, available.y) else Offset.Zero
             }
-        }
-    }
-    LaunchedEffect(settingsScrollState.isScrollInProgress) {
-        if (!settingsScrollState.isScrollInProgress && elasticOffset != 0f) {
-            val start = elasticOffset
-            repeat(8) { frame ->
-                elasticOffset = start * (1f - (frame + 1) / 8f)
-                delay(16L)
+            override suspend fun onPostFling(
+                consumed: androidx.compose.ui.unit.Velocity,
+                available: androidx.compose.ui.unit.Velocity
+            ): androidx.compose.ui.unit.Velocity {
+                val atBottom = settingsScrollState.maxValue > 0 && settingsScrollState.value >= settingsScrollState.maxValue
+                val atTop = settingsScrollState.value <= 0
+                return if ((atBottom && available.y > 0f) || (atTop && available.y < 0f)) available
+                else androidx.compose.ui.unit.Velocity.Zero
             }
-            elasticOffset = 0f
         }
     }
 
@@ -1598,8 +1770,8 @@ private fun SettingsSheet(
     }
 
     Column(
-        Modifier.fillMaxWidth().heightIn(max = 720.dp).nestedScroll(elasticConnection)
-            .graphicsLayer { translationY = elasticOffset }.verticalScroll(settingsScrollState)
+        Modifier.fillMaxWidth().heightIn(max = 720.dp).nestedScroll(stopBottomOverscroll)
+            .verticalScroll(settingsScrollState)
             .padding(horizontal = 16.dp).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -2151,28 +2323,30 @@ private fun LibraryBottomNavigation(
     onDuplicates: () -> Unit,
     onConverter: () -> Unit
 ) {
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth()
             .background(Color(0xFF080B12))
-            .border(
-                0.7.dp, Color(0xFF263248),
-                RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp)
-            )
+            .border(0.7.dp, Color(0xFF263248), RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp))
             .navigationBarsPadding()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 5.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem(Icons.Default.VideoLibrary, "الفيديو", false, Modifier.width(78.dp), onVideo)
-        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.width(78.dp), onLibrary)
-        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.width(78.dp), onSummaries)
-        BottomNavItem(Icons.Default.Settings, "الإعدادات", false, Modifier.width(78.dp), onSettings)
-        BottomNavItem(Icons.Default.Favorite, "المفضلة", showFavorites, Modifier.width(78.dp), onFavorites)
-        BottomNavItem(Icons.Default.MusicNote, "المشغل", false, Modifier.width(78.dp), onPlayer)
-        BottomNavItem(Icons.Default.DeleteSweep, "السلة", false, Modifier.width(78.dp), onTrash)
-        BottomNavItem(Icons.Default.FindReplace, "التطابق", false, Modifier.width(78.dp), onDuplicates)
-        BottomNavItem(Icons.Default.Transform, "التحويل", false, Modifier.width(78.dp), onConverter)
+        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.weight(1f), onLibrary)
+        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.weight(1f), onSummaries)
+        Box(Modifier.weight(1f)) {
+            BottomNavItem(Icons.Default.MoreHoriz, "المزيد", false, Modifier.fillMaxWidth()) { moreMenuExpanded = true }
+            DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
+                DropdownMenuItem(text = { Text("المفضلة") }, leadingIcon = { Icon(Icons.Default.Favorite, null) }, onClick = { moreMenuExpanded = false; onFavorites() })
+                DropdownMenuItem(text = { Text("المشغل") }, leadingIcon = { Icon(Icons.Default.MusicNote, null) }, onClick = { moreMenuExpanded = false; onPlayer() })
+                DropdownMenuItem(text = { Text("سلة المحذوفات") }, leadingIcon = { Icon(Icons.Default.DeleteSweep, null) }, onClick = { moreMenuExpanded = false; onTrash() })
+                DropdownMenuItem(text = { Text("إزالة التطابق") }, leadingIcon = { Icon(Icons.Default.FindReplace, null) }, onClick = { moreMenuExpanded = false; onDuplicates() })
+                DropdownMenuItem(text = { Text("تحويل الملفات") }, leadingIcon = { Icon(Icons.Default.Transform, null) }, onClick = { moreMenuExpanded = false; onConverter() })
+            }
+        }
+        BottomNavItem(Icons.Default.Settings, "الإعدادات", false, Modifier.weight(1f), onSettings)
+        BottomNavItem(Icons.Default.VideoLibrary, "الفيديو", false, Modifier.weight(1f), onVideo)
     }
 }
 

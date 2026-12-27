@@ -62,7 +62,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleAudioIntent(source: Intent?) {
-        if (source?.action == Intent.ACTION_VIEW) source.data?.let(viewModel::openAudio)
+        if (source?.action == Intent.ACTION_VIEW) {
+            source.data?.let(viewModel::openAudio)
+        } else if (source?.getBooleanExtra("nagham_open_player", false) == true || source?.getStringExtra("nagham_destination") == "player") {
+            viewModel.openPlayerFromNotification()
+        }
     }
 
     override fun onResume() {

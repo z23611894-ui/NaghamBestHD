@@ -103,8 +103,12 @@ class VideoPlaybackService : MediaSessionService() {
                 CrashLogger.record(this@VideoPlaybackService, "MEDIA3_PLAYER", error)
             }
         })
-        val pending = PendingIntent.getActivity(this, 77,
-            Intent(this, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        val playerIntent = Intent(this, VideoPlayerActivity::class.java).apply {
+            putExtra("nagham_open_player", true)
+            putExtra("nagham_destination", "video_player")
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val pending = PendingIntent.getActivity(this, 8177, playerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player)
             .setId("nagham_video_session").setSessionActivity(pending).build()

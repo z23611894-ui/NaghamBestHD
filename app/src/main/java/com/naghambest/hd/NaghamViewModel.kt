@@ -172,6 +172,10 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openPlayerFromNotification() {
+        _openPlayerRequest.value = _openPlayerRequest.value + 1
+    }
+
     fun openAudio(uri: Uri) = viewModelScope.launch {
         runCatching {
             val track = tracks.value.firstOrNull { it.uri == uri.toString() }
@@ -459,6 +463,22 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         if (previousIndex >= 0 && previousIndex < active.size) {
             playTrack(active[previousIndex], active)
         }
+    }
+
+    fun nextFrom(uri: String, queue: List<AudioTrackEntity>) {
+        val active = queue.filterNot { it.isTrashed }
+        if (active.isEmpty()) return
+        val index = active.indexOfFirst { it.uri == uri }
+        val target = if (index < 0) 0 else (index + 1) % active.size
+        playTrack(active[target], active)
+    }
+
+    fun previousFrom(uri: String, queue: List<AudioTrackEntity>) {
+        val active = queue.filterNot { it.isTrashed }
+        if (active.isEmpty()) return
+        val index = active.indexOfFirst { it.uri == uri }
+        val target = if (index <= 0) active.lastIndex else index - 1
+        playTrack(active[target], active)
     }
 
     fun toggleRepeat() {

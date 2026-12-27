@@ -73,6 +73,9 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun handleIncomingVideo(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra("nagham_open_player", false) == true || intent?.getStringExtra("nagham_destination") == "video_player") {
+            viewModel.openPlayerFromNotification()
+        }
         if (intent?.action == android.content.Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 runCatching { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }

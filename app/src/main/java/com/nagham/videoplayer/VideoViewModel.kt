@@ -77,6 +77,8 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    private val _isSeeking = MutableStateFlow(false)
+    val isSeeking: StateFlow<Boolean> = _isSeeking.asStateFlow()
     private val _speed = MutableStateFlow(prefs.getFloat(KEY_SPEED, 1f).coerceIn(0.5f, 4f))
     val speed: StateFlow<Float> = _speed.asStateFlow()
     private val _pitch = MutableStateFlow(prefs.getInt(KEY_PITCH, 0).coerceIn(-6, 6))
@@ -103,6 +105,9 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     private var pollJob: Job? = null
     private var buildJob: Job? = null
     private var requestVersion = 0L
+    private var seekJob: Job? = null
+    private var positionPersistJob: Job? = null
+    private var pendingSeekTarget: Long? = null
 
     init {
         pollJob = viewModelScope.launch {
@@ -254,6 +259,11 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeOpenPlayerRequest() { _openPlayerRequest.value = false }
 
+    fun openPlayerFromNotification() {
+        _openPlayerRequest.value = true
+        if (_controller.value == null) connectController()
+    }
+
     fun resumeLastVideo(): Boolean {
         val last = _lastVideoUri.value ?: prefs.getString(VideoPlaybackService.KEY_LAST, null) ?: return false
         val item = videos.value.firstOrNull { it.uri == last } ?: return false
@@ -281,15 +291,64 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun seekTo(value: Long) {
         val player = _controller.value ?: return
+        seekJob?.cancel()
+        pendingSeekTarget = null
         val max = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val target = value.coerceIn(0L, max)
-        player.seekTo(target); _position.value = target; saveCurrentPosition(target)
+        player.seekTo(target)
+        _position.value = target
+        _isSeeking.value = false
+        val uri = player.currentMediaItem?.mediaId ?: _currentVideo.value?.uri
+        if (uri != null) persistSeekPosition(uri, target)
     }
+
     fun seekBy(seconds: Int) {
         val player = _controller.value ?: return
         val max = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-        seekTo((player.currentPosition + seconds.toLong() * 1_000L).coerceIn(0L, max))
+        val base = pendingSeekTarget ?: player.currentPosition
+        pendingSeekTarget = (base + seconds.toLong() * 1_000L).coerceIn(0L, max)
+        _isSeeking.value = true
+        seekJob?.cancel()
+        seekJob = viewModelScope.launch {
+            delay(70L)
+            val target = pendingSeekTarget ?: return@launch
+            pendingSeekTarget = null
+            val active = _controller.value
+            if (active === player) {
+                active.seekTo(target)
+                _position.value = target
+                val uri = active.currentMediaItem?.mediaId ?: _currentVideo.value?.uri
+                if (uri != null) persistSeekPosition(uri, target)
+            }
+            _isSeeking.value = false
+        }
     }
+
+    private fun persistSeekPosition(uri: String, positionMs: Long) {
+        val safe = positionMs.coerceAtLeast(0L)
+        prefs.edit().putLong("pos_$uri", safe).putString(VideoPlaybackService.KEY_LAST, uri).apply()
+        positionPersistJob?.cancel()
+        positionPersistJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(250L)
+            runCatching { repository.updatePosition(uri, safe) }
+                .onFailure { CrashLogger.record(app, "PERSIST_SEEK_POSITION", it) }
+        }
+    }
+
+    private fun flushPendingSeek() {
+        seekJob?.cancel()
+        val target = pendingSeekTarget ?: return
+        pendingSeekTarget = null
+        val player = _controller.value
+        if (player != null && player.currentMediaItem != null) {
+            player.seekTo(target)
+            _position.value = target
+            val uri = player.currentMediaItem?.mediaId ?: _currentVideo.value?.uri
+            if (uri != null) persistSeekPosition(uri, target)
+        }
+        _isSeeking.value = false
+    }
+
     private fun saveCurrentPosition(overridePosition: Long? = null) {
         val uri = _controller.value?.currentMediaItem?.mediaId ?: _currentVideo.value?.uri ?: return
         val pos = (overridePosition ?: _controller.value?.currentPosition ?: _position.value).coerceAtLeast(0L)
@@ -419,16 +478,19 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) { CrashLogger.record(app, "SHARE_VIDEO", e); _message.value = "تعذرت مشاركة الفيديو" }
     }
     fun onPlayerScreenClosed() {
+        flushPendingSeek()
         saveCurrentPosition()
         if (!_audioOnly.value) _controller.value?.pause()
     }
     fun onHostBackground() {
+        flushPendingSeek()
         saveCurrentPosition()
         if (!_audioOnly.value) _controller.value?.pause()
     }
     fun clearMessage() { _message.value = null }
     override fun onCleared() {
-        pollJob?.cancel(); buildJob?.cancel()
+        flushPendingSeek()
+        pollJob?.cancel(); buildJob?.cancel(); seekJob?.cancel(); positionPersistJob?.cancel()
         controllerFuture?.let { runCatching { MediaController.releaseFuture(it) } }
         saveCurrentPosition()
         super.onCleared()
