@@ -714,7 +714,7 @@ private fun LibraryScreen(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp + navigationBarBottomInset),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 176.dp + navigationBarBottomInset),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
@@ -731,7 +731,7 @@ private fun LibraryScreen(
                     }
                     FastScroller(
                         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                            .padding(bottom = 160.dp + navigationBarBottomInset).width(24.dp),
+                            .padding(bottom = 176.dp + navigationBarBottomInset).width(24.dp),
                         listState = listState,
                         itemCount = tracks.size
                     )
@@ -1298,85 +1298,239 @@ private fun rememberCappedNaghamFlingBehavior(): FlingBehavior {
 }
 
 @Composable
-private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundation.lazy.LazyListState, itemCount: Int) {
+private fun FastScroller(
+    modifier: Modifier,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    itemCount: Int
+) {
     val scope = rememberCoroutineScope()
-    val thumbBrush = remember(Champagne, RoyalGold) { Brush.verticalGradient(listOf(Champagne, RoyalGold)) }
+
+    val thumbBrush = remember(Champagne, RoyalGold) {
+        Brush.verticalGradient(listOf(Champagne, RoyalGold))
+    }
+
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var requestedIndex by remember(itemCount) { mutableIntStateOf(0) }
     var settleTarget by remember(itemCount) { mutableIntStateOf(-1) }
-    val scrollFraction by remember(itemCount) {
+    var indicatorVisible by remember(listState) { mutableStateOf(false) }
+
+    val scrollFraction by remember(listState, itemCount) {
         derivedStateOf {
-            if (itemCount <= 1) 0f else (listState.firstVisibleItemIndex.toFloat() / (itemCount - 1)).coerceIn(0f, 1f)
+            if (itemCount <= 1) {
+                0f
+            } else {
+                val index = listState.firstVisibleItemIndex
+                val firstItem = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == index }
+
+                val itemProgress =
+                    if (firstItem != null && firstItem.size > 0) {
+                        listState.firstVisibleItemScrollOffset.toFloat() /
+                            firstItem.size.toFloat()
+                    } else {
+                        0f
+                    }
+
+                ((index + itemProgress) / (itemCount - 1).toFloat())
+                    .coerceIn(0f, 1f)
+            }
         }
     }
-    var indicatorVisible by remember(listState) { mutableStateOf(false) }
+
     LaunchedEffect(dragging, listState.isScrollInProgress) {
         if (dragging || listState.isScrollInProgress) {
             indicatorVisible = true
         } else {
             delay(900L)
-            if (!dragging && !listState.isScrollInProgress) indicatorVisible = false
+            if (!dragging && !listState.isScrollInProgress) {
+                indicatorVisible = false
+            }
         }
     }
 
-    // One collector coalesces rapid finger updates instead of restarting a coroutine per delta.
-    LaunchedEffect(itemCount) {
+    // Combine rapid finger changes and process only the latest requested index.
+    LaunchedEffect(listState, itemCount) {
         if (itemCount <= 0) return@LaunchedEffect
-        snapshotFlow { if (dragging) requestedIndex else settleTarget }
+
+        snapshotFlow {
+            if (dragging) requestedIndex else settleTarget
+        }
             .distinctUntilChanged()
             .conflate()
             .collect { target ->
-                if (target in 0 until itemCount) {
-                    // Coalesce rapid drag updates and limit scroll requests.
-                    if (dragging) delay(32L)
-                    val latestTarget = if (dragging) requestedIndex else target
-                    if (latestTarget in 0 until itemCount) {
-                        listState.scrollToItem(latestTarget)
-                    }
+
+                if (target !in 0 until itemCount) {
+                    return@collect
                 }
-                if (!dragging) settleTarget = -1
+
+                // Limit expensive list repositioning while the finger is moving.
+                if (dragging) {
+                    delay(64L)
+                }
+
+                val latestTarget =
+                    if (dragging) requestedIndex else target
+
+                if (latestTarget in 0 until itemCount &&
+                    latestTarget != listState.firstVisibleItemIndex
+                ) {
+                    listState.scrollToItem(latestTarget)
+                }
+
+                if (!dragging && settleTarget == target) {
+                    settleTarget = -1
+                }
             }
     }
 
-    Column(modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = { scope.launch { if (itemCount > 0) listState.scrollToItem(0) } }, modifier = Modifier.size(23.dp)) {
-            Icon(Icons.Default.KeyboardArrowUp, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
-        }
-        BoxWithConstraints(
-            Modifier.weight(1f).fillMaxWidth().pointerInput(itemCount) {
-                detectVerticalDragGestures(
-                    onDragStart = { point ->
-                        settleTarget = -1
-                        dragging = true
-                        dragFraction = (point.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        requestedIndex = (dragFraction * (itemCount - 1).coerceAtLeast(0)).roundToInt()
-                    },
-                    onDragEnd = { dragging = false; settleTarget = requestedIndex },
-                    onDragCancel = { dragging = false; settleTarget = requestedIndex },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        dragFraction = (dragFraction + dragAmount / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        requestedIndex = (dragFraction * (itemCount - 1).coerceAtLeast(0)).roundToInt()
+    Column(
+        modifier.padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        IconButton(
+            onClick = {
+                scope.launch {
+                    if (itemCount > 0 &&
+                        listState.firstVisibleItemIndex != 0
+                    ) {
+                        listState.scrollToItem(0)
                     }
-                )
+                }
             },
-            contentAlignment = Alignment.TopCenter
+            modifier = Modifier.size(23.dp)
         ) {
-            Box(Modifier.width(3.dp).fillMaxHeight()
-                .graphicsLayer { alpha = if (indicatorVisible) 1f else 0f }
-                .clip(CircleShape).background(Color(0xFF273247)))
-            val fraction = if (dragging) dragFraction else scrollFraction
-            val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
-            Box(
-                Modifier.offset(y = available * fraction).width(13.dp).height(35.dp)
-                    .graphicsLayer { alpha = if (indicatorVisible) 1f else 0f }
-                    .clip(RoundedCornerShape(7.dp)).background(thumbBrush)
-                    .border(1.dp, Champagne, RoundedCornerShape(7.dp))
+            Icon(
+                Icons.Default.KeyboardArrowUp,
+                null,
+                tint = RoyalGold,
+                modifier = Modifier.size(19.dp)
             )
         }
-        IconButton(onClick = { scope.launch { if (itemCount > 0) listState.scrollToItem(itemCount - 1) } }, modifier = Modifier.size(23.dp)) {
-            Icon(Icons.Default.KeyboardArrowDown, null, tint = RoyalGold, modifier = Modifier.size(19.dp))
+
+        BoxWithConstraints(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .pointerInput(itemCount) {
+                    detectVerticalDragGestures(
+                        onDragStart = { point ->
+                            settleTarget = -1
+                            dragging = true
+
+                            dragFraction = (
+                                point.y /
+                                    size.height.coerceAtLeast(1)
+                            ).coerceIn(0f, 1f)
+
+                            requestedIndex = (
+                                dragFraction *
+                                    (itemCount - 1).coerceAtLeast(0)
+                            ).roundToInt()
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            settleTarget = requestedIndex
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            settleTarget = requestedIndex
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+
+                            dragFraction = (
+                                dragFraction +
+                                    dragAmount /
+                                    size.height.coerceAtLeast(1)
+                            ).coerceIn(0f, 1f)
+
+                            requestedIndex = (
+                                dragFraction *
+                                    (itemCount - 1).coerceAtLeast(0)
+                            ).roundToInt()
+                        }
+                    )
+                },
+            contentAlignment = Alignment.TopCenter
+        ) {
+            // Track: draw directly without an extra graphics layer.
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .drawBehind {
+                        if (indicatorVisible) {
+                            drawRoundRect(
+                                color = Color(0xFF273247),
+                                cornerRadius =
+                                    androidx.compose.ui.geometry.CornerRadius(
+                                        size.width / 2f
+                                    )
+                            )
+                        }
+                    }
+            )
+
+            val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
+
+            // Read the changing fraction during layout, not composition.
+            Box(
+                Modifier
+                    .offset {
+                        val fraction =
+                            if (dragging) dragFraction else scrollFraction
+
+                        androidx.compose.ui.unit.IntOffset(
+                            0,
+                            (available * fraction).roundToPx()
+                        )
+                    }
+                    .width(13.dp)
+                    .height(35.dp)
+                    .drawBehind {
+                        if (indicatorVisible) {
+                            val radius =
+                                androidx.compose.ui.geometry.CornerRadius(
+                                    7.dp.toPx()
+                                )
+
+                            drawRoundRect(
+                                brush = thumbBrush,
+                                cornerRadius = radius
+                            )
+
+                            drawRoundRect(
+                                color = Champagne,
+                                cornerRadius = radius,
+                                style =
+                                    androidx.compose.ui.graphics.drawscope.Stroke(
+                                        width = 1.dp.toPx()
+                                    )
+                            )
+                        }
+                    }
+            )
+        }
+
+        IconButton(
+            onClick = {
+                scope.launch {
+                    if (itemCount > 0 &&
+                        listState.firstVisibleItemIndex != itemCount - 1
+                    ) {
+                        listState.scrollToItem(itemCount - 1)
+                    }
+                }
+            },
+            modifier = Modifier.size(23.dp)
+        ) {
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                null,
+                tint = RoyalGold,
+                modifier = Modifier.size(19.dp)
+            )
         }
     }
 }
