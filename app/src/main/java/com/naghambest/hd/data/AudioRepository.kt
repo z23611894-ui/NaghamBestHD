@@ -12,6 +12,8 @@ import android.provider.MediaStore
 import android.media.MediaMetadataRetriever
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -373,21 +375,68 @@ class AudioRepository(private val context: Context, private val dao: AudioDao) {
     }
     suspend fun saveArtwork(source: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {
+            val orientation = runCatching {
+                context.contentResolver.openInputStream(source)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             val boundsStream = context.contentResolver.openInputStream(source) ?: return@withContext null
             boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
             var sample = 1
             while (bounds.outWidth / sample > 1800 || bounds.outHeight / sample > 1800) sample *= 2
-            val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
-            val bitmap = context.contentResolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it, null, options) }
-                ?: return@withContext null
-            val target = File(context.filesDir, "player-artwork.jpg")
-            target.outputStream().use { output ->
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) { "تعذر ضغط صورة الغلاف" }
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
-            bitmap.recycle()
-            target.absolutePath
+            val bitmap = context.contentResolver.openInputStream(source)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            } ?: return@withContext null
+
+            try {
+                val matrix = Matrix()
+                when (orientation) {
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+                    ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                        matrix.setRotate(180f)
+                        matrix.postScale(-1f, 1f)
+                    }
+                    ExifInterface.ORIENTATION_TRANSPOSE -> {
+                        matrix.setRotate(90f)
+                        matrix.postScale(-1f, 1f)
+                    }
+                    ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+                    ExifInterface.ORIENTATION_TRANSVERSE -> {
+                        matrix.setRotate(270f)
+                        matrix.postScale(-1f, 1f)
+                    }
+                    ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+                }
+
+                val orientedBitmap = if (matrix.isIdentity) bitmap else Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+                )
+                try {
+                    val target = File(context.filesDir, "player-artwork.jpg")
+                    target.outputStream().use { output ->
+                        check(orientedBitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) {
+                            "تعذر ضغط صورة الغلاف"
+                        }
+                    }
+                    target.absolutePath
+                } finally {
+                    if (orientedBitmap !== bitmap) orientedBitmap.recycle()
+                }
+            } finally {
+                bitmap.recycle()
+            }
         }.getOrNull()
     }
 

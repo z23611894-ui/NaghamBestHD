@@ -306,21 +306,21 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         val player = _controller.value ?: return
         val max = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val base = pendingSeekTarget ?: player.currentPosition
-        pendingSeekTarget = (base + seconds.toLong() * 1_000L).coerceIn(0L, max)
-        _isSeeking.value = true
+        val target = (base + seconds.toLong() * 1_000L).coerceIn(0L, max)
+        pendingSeekTarget = target
+
+        // Dispatch the seek immediately; only the pending target is retained briefly
+        // so consecutive double-taps accumulate instead of losing their increments.
+        _isSeeking.value = false
+        player.seekTo(target)
+        _position.value = target
+        val uri = player.currentMediaItem?.mediaId ?: _currentVideo.value?.uri
+        if (uri != null) persistSeekPosition(uri, target)
+
         seekJob?.cancel()
         seekJob = viewModelScope.launch {
-            delay(70L)
-            val target = pendingSeekTarget ?: return@launch
-            pendingSeekTarget = null
-            val active = _controller.value
-            if (active === player) {
-                active.seekTo(target)
-                _position.value = target
-                val uri = active.currentMediaItem?.mediaId ?: _currentVideo.value?.uri
-                if (uri != null) persistSeekPosition(uri, target)
-            }
-            _isSeeking.value = false
+            delay(900L)
+            if (pendingSeekTarget == target) pendingSeekTarget = null
         }
     }
 

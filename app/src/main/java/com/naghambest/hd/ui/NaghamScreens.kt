@@ -18,6 +18,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 
@@ -49,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -86,6 +90,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import com.naghambest.hd.data.AudioTrackEntity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
@@ -669,6 +674,7 @@ private fun LibraryScreen(
     onSummaries: () -> Unit
 ) {
     val context = LocalContext.current
+    val navigationBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val allowArtworkLoad = rememberArtworkLoadingAllowed(listState)
     LaunchedEffect(listState) {
         var observedScroll = false
@@ -700,7 +706,7 @@ private fun LibraryScreen(
                 Spacer(Modifier.weight(1f))
                 Text("${tracks.size} ملف", color = TextMuted, fontSize = 11.sp)
             }
-            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp).clipToBounds()) {
                 if (tracks.isEmpty()) {
                     EmptyLibrary(modifier = Modifier.align(Alignment.Center))
                 } else {
@@ -708,7 +714,7 @@ private fun LibraryScreen(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp + navigationBarBottomInset),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
@@ -724,7 +730,8 @@ private fun LibraryScreen(
                         }
                     }
                     FastScroller(
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(24.dp),
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                            .padding(bottom = 160.dp + navigationBarBottomInset).width(24.dp),
                         listState = listState,
                         itemCount = tracks.size
                     )
@@ -862,11 +869,12 @@ private fun SummaryScreen(
     onFavorite: (AudioTrackEntity) -> Unit,
     onRename: (String, String) -> Unit
 ) {
+    val navigationBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val allowArtworkLoad = rememberArtworkLoadingAllowed(listState)
     Column(
         Modifier.fillMaxSize().statusBarsPadding()
             // Extra room above the persistent bottom controls.
-            .padding(horizontal = 12.dp).padding(bottom = 112.dp)
+            .padding(horizontal = 12.dp).padding(bottom = 112.dp + navigationBarBottomInset)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 9.dp),
@@ -893,11 +901,11 @@ private fun SummaryScreen(
                 Text("لا توجد ملفات مدتها ساعة أو أكثر.", color = TextMuted, fontSize = 13.sp)
             }
         } else {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(end = 26.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp + navigationBarBottomInset),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
@@ -1081,35 +1089,26 @@ private fun AudioArtwork(
     allowLoad: Boolean = true
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
-        initialValue = null,
-        key1 = track.uri,
-        key2 = allowLoad
-    ) {
-        if (!allowLoad) return@produceState
-        val cached = audioArtworkCache.get(track.uri)
-        if (cached != null) {
-            value = cached.asImageBitmap()
-        } else if (audioArtworkMisses.get(track.uri) != true) {
+    var bitmap by remember(track.uri) {
+        mutableStateOf(audioArtworkCache.get(track.uri)?.takeUnless { it.isRecycled }?.asImageBitmap())
+    }
+    LaunchedEffect(track.uri, allowLoad) {
+        if (bitmap == null && allowLoad && audioArtworkMisses.get(track.uri) != true) {
             val decoded = withContext(audioArtworkDispatcher) {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, Uri.parse(track.uri))
                     val bytes = retriever.embeddedPicture
                     if (bytes != null && bytes.size <= 2_500_000) {
-                        val bounds = BitmapFactory.Options().apply {
-                            inJustDecodeBounds = true
-                        }
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var sampleSize = 1
-                        val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
-                        while (largestSide > 256 * sampleSize && sampleSize < 32) {
-                            sampleSize *= 2
-                        }
-                        val options = BitmapFactory.Options().apply {
-                            inSampleSize = sampleSize
-                        }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                            var sampleSize = 1
+                            val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
+                            while (largestSide > 256 * sampleSize && sampleSize < 32) sampleSize *= 2
+                            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                        } else null
                     } else null
                 } catch (_: Exception) {
                     null
@@ -1119,21 +1118,26 @@ private fun AudioArtwork(
             }
             if (decoded != null && !decoded.isRecycled) {
                 audioArtworkCache.put(track.uri, decoded)
-                value = decoded.asImageBitmap()
+                bitmap = decoded.asImageBitmap()
             } else {
                 audioArtworkMisses.put(track.uri, true)
             }
         }
     }
     if (bitmap != null) {
-        Image(bitmap = bitmap!!, contentDescription = "غلاف ${track.title}", modifier = modifier, contentScale = ContentScale.Crop)
+        Image(
+            bitmap = bitmap!!,
+            contentDescription = "غلاف ${track.title}",
+            modifier = modifier,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter
+        )
     } else {
         Box(modifier, contentAlignment = Alignment.Center) {
             Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(23.dp))
         }
     }
 }
-
 @Composable
 private fun AudioRow(
     track: AudioTrackEntity,
@@ -1306,6 +1310,15 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
             if (itemCount <= 1) 0f else (listState.firstVisibleItemIndex.toFloat() / (itemCount - 1)).coerceIn(0f, 1f)
         }
     }
+    var indicatorVisible by remember(listState) { mutableStateOf(false) }
+    LaunchedEffect(dragging, listState.isScrollInProgress) {
+        if (dragging || listState.isScrollInProgress) {
+            indicatorVisible = true
+        } else {
+            delay(900L)
+            if (!dragging && !listState.isScrollInProgress) indicatorVisible = false
+        }
+    }
 
     // One collector coalesces rapid finger updates instead of restarting a coroutine per delta.
     LaunchedEffect(itemCount) {
@@ -1350,11 +1363,14 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
             },
             contentAlignment = Alignment.TopCenter
         ) {
-            Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(Color(0xFF273247)))
+            Box(Modifier.width(3.dp).fillMaxHeight()
+                .graphicsLayer { alpha = if (indicatorVisible) 1f else 0f }
+                .clip(CircleShape).background(Color(0xFF273247)))
             val fraction = if (dragging) dragFraction else scrollFraction
             val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
             Box(
                 Modifier.offset(y = available * fraction).width(13.dp).height(35.dp)
+                    .graphicsLayer { alpha = if (indicatorVisible) 1f else 0f }
                     .clip(RoundedCornerShape(7.dp)).background(thumbBrush)
                     .border(1.dp, Champagne, RoundedCornerShape(7.dp))
             )
@@ -1460,6 +1476,9 @@ private fun PlayerScreen(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var sliderDragging by remember { mutableStateOf(false) }
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
+    var coverDragOffsetPx by remember(current?.uri) { mutableFloatStateOf(0f) }
+    var coverReturnJob by remember(current?.uri) { mutableStateOf<Job?>(null) }
+    val coverDragScope = rememberCoroutineScope()
     LaunchedEffect(position, sliderDragging) {
         if (!sliderDragging) sliderPosition = position.toFloat()
     }
@@ -1481,12 +1500,14 @@ private fun PlayerScreen(
             IconButton(onClick = onSettings, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain) }
         }
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 15.dp),
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 15.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(10.dp))
             Box(
-                Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(25.dp))
+                Modifier.fillMaxWidth().weight(1f).heightIn(min = 170.dp)
+                    .graphicsLayer { translationY = coverDragOffsetPx }
+                    .clip(RoundedCornerShape(25.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF101725), Color(0xFF080B12), Color(0xFF1A2030))))
                     .border(1.2.dp, RoyalGold, RoundedCornerShape(25.dp))
                     .clickable { showCoverDialog = true }
@@ -1502,18 +1523,42 @@ private fun PlayerScreen(
                         )
                     }
                     .pointerInput(current?.uri) {
-                        var verticalDrag = 0f
                         detectVerticalDragGestures(
-                            onDragStart = { verticalDrag = 0f },
+                            onDragStart = { coverReturnJob?.cancel() },
                             onVerticalDrag = { change, amount ->
-                                verticalDrag += amount
                                 change.consume()
+                                val maxOffset = size.height.coerceAtLeast(1).toFloat()
+                                coverDragOffsetPx = (coverDragOffsetPx + amount)
+                                    .coerceIn(-maxOffset * 0.35f, maxOffset * 0.75f)
                             },
                             onDragEnd = {
-                                if (verticalDrag > 64.dp.toPx()) onLibrary()
-                                verticalDrag = 0f
+                                val releasedOffset = coverDragOffsetPx
+                                if (releasedOffset > 64.dp.toPx()) {
+                                    coverReturnJob?.cancel()
+                                    coverDragOffsetPx = 0f
+                                    onLibrary()
+                                } else {
+                                    coverReturnJob?.cancel()
+                                    coverReturnJob = coverDragScope.launch {
+                                        val returnAnimation = Animatable(releasedOffset)
+                                        returnAnimation.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                        ) { coverDragOffsetPx = value }
+                                    }
+                                }
                             },
-                            onDragCancel = { verticalDrag = 0f }
+                            onDragCancel = {
+                                val releasedOffset = coverDragOffsetPx
+                                coverReturnJob?.cancel()
+                                coverReturnJob = coverDragScope.launch {
+                                    val returnAnimation = Animatable(releasedOffset)
+                                    returnAnimation.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                    ) { coverDragOffsetPx = value }
+                                }
+                            }
                         )
                     },
                 contentAlignment = Alignment.Center
@@ -1523,14 +1568,16 @@ private fun PlayerScreen(
                     androidx.compose.foundation.Image(
                         artworkBitmap, "غلاف المقطع",
                         Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        alignment = Alignment.TopCenter
                     )
                 } else {
                     androidx.compose.foundation.Image(
                         painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
                         contentDescription = "غلاف موسيقي",
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        alignment = Alignment.TopCenter
                     )
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
