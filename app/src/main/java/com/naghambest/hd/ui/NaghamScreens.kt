@@ -445,6 +445,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             if (page == AppPage.LIBRARY || page == AppPage.SUMMARIES) {
                 LibraryBottomNavigation(
                     showFavorites = showFavorites,
+                    isSummariesSelected = page == AppPage.SUMMARIES,
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onLibrary = {
                         activePlaybackSection = PlaybackSection.MUSIC_MAIN
@@ -765,7 +766,7 @@ private fun MiniPlayerBar(
     onOpenPlayer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val compactTitle = remember(track.title) { if (track.title.length > 256) track.title.take(256).trimEnd() + "…" else track.title }
+    val compactTitle = remember(track.title) { if (track.title.length > 128) track.title.take(128).trimEnd() + "…" else track.title }
     Row(
         modifier.fillMaxWidth().height(60.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -1149,7 +1150,7 @@ private fun AudioRow(
     allowArtworkLoad: Boolean = true
 ) {
     val numberLabel = remember(track.trackNumber) { "ملف صوتي رقم ${track.trackNumber}" }
-    val compactTitle = remember(track.title) { if (track.title.length > 256) track.title.take(256).trimEnd() + "…" else track.title }
+    val compactTitle = remember(track.title) { if (track.title.length > 128) track.title.take(128).trimEnd() + "…" else track.title }
     val positionLabel = remember(track.lastPositionMs) { if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد" }
     val durationLabel = remember(track.durationMs) { formatTime(track.durationMs) }
     val sizeLabel = remember(track.sizeBytes) { formatSize(track.sizeBytes) }
@@ -1354,31 +1355,33 @@ private fun FastScroller(
         if (itemCount <= 0) return@LaunchedEffect
 
         snapshotFlow {
-            if (dragging) requestedIndex else settleTarget
+            dragging to (if (dragging) requestedIndex else settleTarget)
         }
             .distinctUntilChanged()
             .conflate()
-            .collect { target ->
+            .collect { (draggingAtEmission, target) ->
 
                 if (target !in 0 until itemCount) {
                     return@collect
                 }
 
-                // Limit expensive list repositioning while the finger is moving.
-                if (dragging) {
-                    delay(64L)
+                // Reduce repeated list repositioning while the finger is moving.
+                if (draggingAtEmission) {
+                    delay(96L)
                 }
 
-                val latestTarget =
-                    if (dragging) requestedIndex else target
+                val currentlyDragging = dragging
+                val latestTarget = if (currentlyDragging) requestedIndex else target
 
-                if (latestTarget in 0 until itemCount &&
-                    latestTarget != listState.firstVisibleItemIndex
-                ) {
-                    listState.scrollToItem(latestTarget)
+                if (latestTarget in 0 until itemCount) {
+                    if (currentlyDragging) {
+                        listState.requestScrollToItem(latestTarget)
+                    } else if (latestTarget != listState.firstVisibleItemIndex) {
+                        listState.scrollToItem(latestTarget)
+                    }
                 }
 
-                if (!dragging && settleTarget == target) {
+                if (!currentlyDragging && settleTarget == target) {
                     settleTarget = -1
                 }
             }
@@ -2584,6 +2587,7 @@ private fun AudioVideoBottomNavigation(
 @Composable
 private fun LibraryBottomNavigation(
     showFavorites: Boolean,
+    isSummariesSelected: Boolean,
     modifier: Modifier = Modifier,
     onLibrary: () -> Unit,
     onVideo: () -> Unit,
@@ -2605,8 +2609,8 @@ private fun LibraryBottomNavigation(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.weight(1f), onLibrary)
-        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.weight(1f), onSummaries)
+        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites && !isSummariesSelected, Modifier.weight(1f), onLibrary)
+        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", isSummariesSelected, Modifier.weight(1f), onSummaries)
         Box(Modifier.weight(1f)) {
             BottomNavItem(Icons.Default.MoreHoriz, "المزيد", false, Modifier.fillMaxWidth()) { moreMenuExpanded = true }
             DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
