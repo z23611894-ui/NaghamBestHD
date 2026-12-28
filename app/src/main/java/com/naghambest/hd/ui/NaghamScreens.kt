@@ -27,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.FlingBehavior
@@ -795,7 +796,7 @@ private fun MiniPlayerBar(
         AudioArtwork(track, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
             Text(compactTitle, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                maxLines = 1, softWrap = true, overflow = TextOverflow.Ellipsis)
             Text(if (isPlaying) "قيد التشغيل" else "آخر مقطع صوتي", color = TextMuted, fontSize = 9.sp, maxLines = 1)
         }
         IconButton(onClick = onPrevious, modifier = Modifier.size(30.dp)) {
@@ -1154,11 +1155,18 @@ private fun AudioRow(
     val positionLabel = remember(track.lastPositionMs) { if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد" }
     val durationLabel = remember(track.durationMs) { formatTime(track.durationMs) }
     val sizeLabel = remember(track.sizeBytes) { formatSize(track.sizeBytes) }
+    val rowInteractionSource = remember(track.uri) {
+        MutableInteractionSource()
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
             .then(if (isCurrent) Modifier.border(1.dp, Champagne, RoundedCornerShape(13.dp)) else Modifier)
-            .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 9.dp),
+            .clickable(
+                interactionSource = rowInteractionSource,
+                indication = null,
+                onClick = onClick
+            ).padding(horizontal = 9.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1171,7 +1179,7 @@ private fun AudioRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(numberLabel, color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-            Text(compactTitle, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            Text(compactTitle, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = true, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(color = if (track.lastPositionMs > 500L) Color(0xFF26324D) else Color(0xFF182231), shape = RoundedCornerShape(6.dp)) {
                     Text(
@@ -1367,7 +1375,7 @@ private fun FastScroller(
 
                 // Reduce repeated list repositioning while the finger is moving.
                 if (draggingAtEmission) {
-                    delay(96L)
+                    delay(120L)
                 }
 
                 val currentlyDragging = dragging
@@ -1421,9 +1429,13 @@ private fun FastScroller(
                             settleTarget = -1
                             dragging = true
 
+                            val thumbHeightPx = 35.dp.toPx()
+                            val availableDragHeight =
+                                (size.height - thumbHeightPx).coerceAtLeast(1f)
+
                             dragFraction = (
-                                point.y /
-                                    size.height.coerceAtLeast(1)
+                                (point.y - thumbHeightPx / 2f) /
+                                    availableDragHeight
                             ).coerceIn(0f, 1f)
 
                             requestedIndex = (
@@ -1442,10 +1454,11 @@ private fun FastScroller(
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
 
+                            val availableDragHeight =
+                                (size.height - 35.dp.toPx()).coerceAtLeast(1f)
+
                             dragFraction = (
-                                dragFraction +
-                                    dragAmount /
-                                    size.height.coerceAtLeast(1)
+                                dragFraction + dragAmount / availableDragHeight
                             ).coerceIn(0f, 1f)
 
                             requestedIndex = (
