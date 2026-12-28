@@ -529,7 +529,7 @@ private fun VideoFastScroller(state: LazyListState, itemCount: Int, modifier: Mo
     LaunchedEffect(state, itemCount) {
         snapshotFlow { requestedIndex }.conflate().collect { target ->
             if (target in 0 until itemCount) {
-                delay(16L)
+                delay(32L)
                 state.scrollToItem(target)
             }
         }
@@ -1149,6 +1149,22 @@ private fun VideoPlayerScreen(
             controlsVisible = false
         }
     }
+
+    LaunchedEffect(activity, controlsVisible, locked) {
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        if (controller != null) {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (controlsVisible && !locked) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+            } else {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
     LaunchedEffect(message) {
         if (!message.isNullOrBlank()) { delay(5_500L); viewModel.clearMessage() }
     }
@@ -1318,7 +1334,8 @@ private fun VideoPlayerScreen(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 17.dp).clip(RoundedCornerShape(9.dp))
                     .background(Color(0xAA151126)).padding(horizontal = 12.dp, vertical = 7.dp))
         } else if (controlsVisible) {
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xCC080611), Color.Transparent, Color.Transparent, Color(0xDD080611))))) {
+            Column(Modifier.fillMaxSize().navigationBarsPadding()
+                .background(Brush.verticalGradient(listOf(Color(0xCC080611), Color.Transparent, Color.Transparent, Color(0xDD080611))))) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
                         Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText)

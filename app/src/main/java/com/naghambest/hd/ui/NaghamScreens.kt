@@ -367,8 +367,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                         mainResumeTrack?.let { selected ->
                             mainLastTrackUri = selected.uri
                             playbackContextPrefs.edit().putString("last_main_uri", selected.uri).apply()
-                            if (current?.uri != selected.uri) viewModel.playTrack(selected, visiblePlaybackQueue)
                         }
+                        // Preserve the existing playback state.
                         playerReturnPage = AppPage.LIBRARY
                         page = AppPage.PLAYER
                     },
@@ -740,7 +740,8 @@ private fun LibraryScreen(
                 onPrevious = onPrevious,
                 onTogglePlayback = { if (isMainTrackPlaying) onTogglePlayback() else onResume() },
                 onNext = onNext,
-                onOpenPlayer = { if (isMainTrackPlaying) onOpenPlayer() else onResume() },
+                // Opening the cover must not start or resume playback.
+                onOpenPlayer = onOpenPlayer,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp).padding(bottom = 88.dp)
             )
         }
@@ -764,6 +765,21 @@ private fun MiniPlayerBar(
             .background(SurfaceDark)
             .border(1.dp, Color(0xFF30394B), RoundedCornerShape(14.dp))
             .clickable(onClick = onOpenPlayer)
+            .pointerInput(track.uri) {
+                var verticalDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { verticalDrag = 0f },
+                    onVerticalDrag = { change, amount ->
+                        verticalDrag += amount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        if (verticalDrag < -64.dp.toPx()) onOpenPlayer()
+                        verticalDrag = 0f
+                    },
+                    onDragCancel = { verticalDrag = 0f }
+                )
+            }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -849,7 +865,8 @@ private fun SummaryScreen(
     val allowArtworkLoad = rememberArtworkLoadingAllowed(listState)
     Column(
         Modifier.fillMaxSize().statusBarsPadding()
-            .padding(horizontal = 12.dp).padding(bottom = 72.dp)
+            // Extra room above the persistent bottom controls.
+            .padding(horizontal = 12.dp).padding(bottom = 112.dp)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 9.dp),
@@ -1049,7 +1066,7 @@ private fun rememberArtworkLoadingAllowed(listState: LazyListState): Boolean {
                 if (scrolling) {
                     allowed = false
                 } else {
-                    delay(350L)
+                    delay(550L)
                     if (!listState.isScrollInProgress) allowed = true
                 }
             }
@@ -1141,8 +1158,7 @@ private fun AudioRow(
     ) {
         Box(
             Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                .background(AudioRowArtworkBrush)
-                .border(0.8.dp, Champagne, RoundedCornerShape(11.dp)),
+                .background(AudioRowArtworkBrush),
             contentAlignment = Alignment.Center
         ) {
             AudioArtwork(track, Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)), allowLoad = allowArtworkLoad)
@@ -1174,7 +1190,6 @@ private fun AudioRow(
                 onClick = { menuOpen = true },
                 modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
                     .background(NaghamOrangeBrush)
-                    .border(1.dp, NaghamOrangeBorder, RoundedCornerShape(10.dp))
             ) {
                 Icon(Icons.Default.MoreVert, "خيارات", tint = Color.White, modifier = Modifier.size(22.dp))
             }
@@ -1300,8 +1315,12 @@ private fun FastScroller(modifier: Modifier, listState: androidx.compose.foundat
             .conflate()
             .collect { target ->
                 if (target in 0 until itemCount) {
-                    if (dragging) delay(16L)
-                    listState.scrollToItem(target)
+                    // Coalesce rapid drag updates and limit scroll requests.
+                    if (dragging) delay(32L)
+                    val latestTarget = if (dragging) requestedIndex else target
+                    if (latestTarget in 0 until itemCount) {
+                        listState.scrollToItem(latestTarget)
+                    }
                 }
                 if (!dragging) settleTarget = -1
             }
@@ -1480,6 +1499,21 @@ private fun PlayerScreen(
                                 else if (drag < -55f) viewModel.next(tracks)
                                 drag = 0f
                             }
+                        )
+                    }
+                    .pointerInput(current?.uri) {
+                        var verticalDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { verticalDrag = 0f },
+                            onVerticalDrag = { change, amount ->
+                                verticalDrag += amount
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                if (verticalDrag > 64.dp.toPx()) onLibrary()
+                                verticalDrag = 0f
+                            },
+                            onDragCancel = { verticalDrag = 0f }
                         )
                     },
                 contentAlignment = Alignment.Center
