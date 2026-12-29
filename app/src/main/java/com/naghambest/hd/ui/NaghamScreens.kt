@@ -122,7 +122,7 @@ private val audioArtworkCache = object : LruCache<String, Bitmap>(12 * 1024) {
 private val audioArtworkMisses = LruCache<String, Boolean>(512)
 
 
-private enum class AppPage { LIBRARY, SUMMARIES, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
+private enum class AppPage { LIBRARY, FAVORITES, SUMMARIES, PLAYER, TRASH, CONVERTER, COLOR_PREVIEW, ERROR_REPORTS }
 
 private enum class SortMode(val title: String, val key: Int) {
     NEWEST_DEVICE("الأحدث تنزيلاً على الهاتف", 0),
@@ -198,8 +198,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var playlistOpen by rememberSaveable { mutableStateOf(false) }
     var showFavorites by rememberSaveable { mutableStateOf(false) }
+    var playerReturnPage by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var miniPlayerCollapsed by rememberSaveable { mutableStateOf(false) }
     val libraryListState = rememberLazyListState()
+    val favoritesListState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable {
         mutableStateOf(SortMode.fromKey(context.getSharedPreferences("nagham_preferences", 0).getInt("sort_mode", 0)))
@@ -208,7 +210,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         value = withContext(Dispatchers.Default) { sortedTracks(tracks, sortMode, "") }
     }
     val visiblePlaybackQueue = remember(playbackQueue, showFavorites) {
-        if (showFavorites) playbackQueue.filter { it.isFavorite } else playbackQueue
+        if (showFavorites) {
+            playbackQueue.filter {
+                it.isFavorite && it.durationMs < 3_600_000L
+            }
+        } else {
+            playbackQueue
+        }
     }
     val libraryTracks by produceState(initialValue = tracks, key1 = playbackQueue, key2 = search) {
         if (search.isBlank()) {
@@ -226,15 +234,24 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             }
         }
     }
-    val mainLibraryTracks = remember(libraryTracks, showFavorites) {
-        libraryTracks.filter {
-            it.durationMs < 3_600_000L && (!showFavorites || it.isFavorite)
-        }
+    val mainLibraryTracks = remember(libraryTracks) {
+        libraryTracks.filter { it.durationMs < 3_600_000L }
     }
-    val summaryTracks = remember(libraryTracks, showFavorites) {
-        libraryTracks.filter {
-            it.durationMs >= 3_600_000L && (!showFavorites || it.isFavorite)
-        }
+    val favoriteTracks = remember(mainLibraryTracks) {
+        mainLibraryTracks.filter { it.isFavorite }
+    }
+    val summaryTracks = remember(libraryTracks) {
+        libraryTracks.filter { it.durationMs >= 3_600_000L }
+    }
+    val favoriteResumeTrack = remember(favoriteTracks, current, lastSavedTrack) {
+        current?.takeIf { candidate -> favoriteTracks.any { it.uri == candidate.uri } }
+            ?: lastSavedTrack?.takeIf { candidate -> favoriteTracks.any { it.uri == candidate.uri } }
+            ?: favoriteTracks.firstOrNull()
+    }
+    val displayResumeTrack = if (page == AppPage.FAVORITES) {
+        favoriteResumeTrack
+    } else {
+        current ?: lastSavedTrack
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -256,7 +273,14 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         when {
             playlistOpen -> playlistOpen = false
             settingsOpen -> settingsOpen = false
-            else -> page = AppPage.LIBRARY
+            page == AppPage.PLAYER -> {
+                page = playerReturnPage
+                showFavorites = playerReturnPage == AppPage.FAVORITES
+            }
+            else -> {
+                page = AppPage.LIBRARY
+                showFavorites = false
+            }
         }
     }
 
@@ -273,15 +297,18 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(Modifier.fillMaxSize().background(Obsidian)) {
             when (page) {
-                AppPage.LIBRARY -> LibraryScreen(
-                    listState = libraryListState,
-                    tracks = mainLibraryTracks,
+                AppPage.LIBRARY, AppPage.FAVORITES -> LibraryScreen(
+                    listState = if (page == AppPage.FAVORITES) favoritesListState else libraryListState,
+                    tracks = if (page == AppPage.FAVORITES) favoriteTracks else mainLibraryTracks,
                     allCount = tracks.count { it.durationMs < 3_600_000L },
                     favoriteCount = tracks.count {
                         it.durationMs < 3_600_000L && it.isFavorite
                     },
-                    showFavorites = showFavorites,
-                    onToggleFavorites = { showFavorites = !showFavorites },
+                    showFavorites = page == AppPage.FAVORITES,
+                    onToggleFavorites = {
+                        showFavorites = !showFavorites
+                        page = if (showFavorites) AppPage.FAVORITES else AppPage.LIBRARY
+                    },
                     onFavorite = viewModel::toggleFavorite,
                     onRename = viewModel::renameTrack,
                     showMiniPlayer = !miniPlayerCollapsed,
@@ -294,19 +321,29 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSearch = { search = it },
                     onSort = selectSort,
                     onSettings = { settingsOpen = true },
-                    onTrackClick = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue); page = AppPage.PLAYER },
+                    screenTitle = if (page == AppPage.FAVORITES) "المفضلة" else "المقاطع الصوتية",
+                    onTrackClick = {
+                        selected ->
+                        playerReturnPage = page
+                        viewModel.playTrack(selected, visiblePlaybackQueue)
+                        page = AppPage.PLAYER
+                    },
                     onDelete = viewModel::trashTrack,
                     onDuplicates = viewModel::removeDuplicates,
                     onTrash = { page = AppPage.TRASH },
                     onConverter = { page = AppPage.CONVERTER },
                     onResume = {
-                        (current ?: lastSavedTrack)?.let { viewModel.playTrack(it, visiblePlaybackQueue); page = AppPage.PLAYER }
+                        displayResumeTrack?.let {
+                            playerReturnPage = page
+                            viewModel.playTrack(it, visiblePlaybackQueue)
+                            page = AppPage.PLAYER
+                        }
                     },
                     sleepEndsAt = sleepEndsAt,
                     onCancelSleep = viewModel::cancelSleepTimer,
-                    onOpenPlayer = { page = AppPage.PLAYER },
+                    onOpenPlayer = { playerReturnPage = page; page = AppPage.PLAYER },
                     onVideo = { context.startActivity(Intent(context, com.nagham.videoplayer.VideoPlayerActivity::class.java)) },
-                    onSummaries = { page = AppPage.SUMMARIES }
+                    onSummaries = { showFavorites = false; page = AppPage.SUMMARIES }
                 )
                 AppPage.SUMMARIES -> SummaryScreen(
                     listState = rememberLazyListState(),
@@ -314,6 +351,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     current = current,
                     onBack = { page = AppPage.LIBRARY },
                     onTrackClick = { selected ->
+                        playerReturnPage = AppPage.SUMMARIES
                         viewModel.playTrack(selected, playbackQueue)
                         page = AppPage.PLAYER
                     },
@@ -326,7 +364,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     tracks = visiblePlaybackQueue,
                     current = current,
                     libraryCount = tracks.size,
-                    onLibrary = { page = AppPage.LIBRARY },
+                    onLibrary = {
+                        page = playerReturnPage
+                        showFavorites = playerReturnPage == AppPage.FAVORITES
+                    },
                     onSettings = { settingsOpen = true },
                     onPlaylist = { playlistOpen = true },
                     onArtwork = { artworkLauncher.launch("image/*") },
@@ -355,9 +396,9 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
             }
 
-            if (page == AppPage.LIBRARY || page == AppPage.SUMMARIES) {
+            if (page == AppPage.LIBRARY || page == AppPage.FAVORITES || page == AppPage.SUMMARIES) {
                 LibraryBottomNavigation(
-                    showFavorites = showFavorites,
+                    showFavorites = page == AppPage.FAVORITES,
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onLibrary = {
                         page = AppPage.LIBRARY
@@ -371,10 +412,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSummaries = { page = AppPage.SUMMARIES },
                     onSettings = { settingsOpen = true },
                     onFavorites = {
-                        page = AppPage.LIBRARY
                         showFavorites = true
+                        page = AppPage.FAVORITES
                     },
-                    onPlayer = { page = AppPage.PLAYER },
+                    onPlayer = { playerReturnPage = page; page = AppPage.PLAYER },
                     onTrash = { page = AppPage.TRASH },
                     onDuplicates = viewModel::removeDuplicates,
                     onConverter = { page = AppPage.CONVERTER }
@@ -540,6 +581,7 @@ private fun LibraryScreen(
     onSearch: (String) -> Unit,
     onSort: (SortMode) -> Unit,
     onSettings: () -> Unit,
+    screenTitle: String,
     onTrackClick: (AudioTrackEntity) -> Unit,
     onDelete: (AudioTrackEntity) -> Unit,
     onDuplicates: () -> Unit,
@@ -567,7 +609,7 @@ private fun LibraryScreen(
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            LibraryBrandHeader()
+            LibraryBrandHeader(onSettings)
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
             SearchField(search, onSearch)
             SortBar(sortMode, onSort)
@@ -575,7 +617,7 @@ private fun LibraryScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("المقاطع الصوتية", color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(screenTitle, color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Spacer(Modifier.weight(1f))
                 Text("${tracks.size} ملف", color = TextMuted, fontSize = 11.sp)
             }
@@ -623,7 +665,7 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryBrandHeader() {
+private fun LibraryBrandHeader(onSettings: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -633,6 +675,15 @@ private fun LibraryBrandHeader() {
         Column {
             Text("نغم الأفضل", color = Champagne, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
             Text("مكتبتك الصوتية", color = TextMuted, fontSize = 10.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onSettings, modifier = Modifier.size(42.dp)) {
+            Icon(
+                Icons.Default.Settings,
+                "الإعدادات",
+                tint = Champagne,
+                modifier = Modifier.size(24.dp)
+            )
         }
     }
 }
@@ -2150,7 +2201,6 @@ private fun LibraryBottomNavigation(
         BottomNavItem(Icons.Default.VideoLibrary, "الفيديو", false, Modifier.width(78.dp), onVideo)
         BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.width(78.dp), onLibrary)
         BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.width(78.dp), onSummaries)
-        BottomNavItem(Icons.Default.Settings, "الإعدادات", false, Modifier.width(78.dp), onSettings)
         BottomNavItem(Icons.Default.Favorite, "المفضلة", showFavorites, Modifier.width(78.dp), onFavorites)
         BottomNavItem(Icons.Default.MusicNote, "المشغل", false, Modifier.width(78.dp), onPlayer)
         BottomNavItem(Icons.Default.DeleteSweep, "السلة", false, Modifier.width(78.dp), onTrash)
