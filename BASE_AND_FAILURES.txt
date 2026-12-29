@@ -1,0 +1,9 @@
+Build 81 base commit: fd5432ab300e5acf828ed8efa10001172b596183
+Branch: build78-performance
+Build 81 workflow run: 51930883157 (successful)
+Artifact name: NaghamBestHD-debug-apk
+
+Known historical failures inspected:
+- Run 51438149195 (commit 815b2c6...): Kotlin compilation failed in VideoApp.kt after a malformed control-layout edit; missing closing brace caused cascading unresolved references.
+- Run 51381725796: duplicate overloads in VideoViewModel.kt and syntax errors in NaghamScreens.kt.
+The patch is intentionally anchored to the successful Build 81 commit, not the older main-branch source that produced the first failure.
