@@ -926,7 +926,7 @@ private fun AudioArtwork(track: AudioTrackEntity, modifier: Modifier = Modifier)
         val cached = audioArtworkCache.get(track.uri)
         if (cached != null) {
             value = cached.asImageBitmap()
-        } else if (!audioArtworkMisses.get(track.uri) == true) {
+        } else if (audioArtworkMisses.get(track.uri) != true) {
             val decoded = withContext(audioArtworkDispatcher) {
                 val retriever = MediaMetadataRetriever()
                 try {
