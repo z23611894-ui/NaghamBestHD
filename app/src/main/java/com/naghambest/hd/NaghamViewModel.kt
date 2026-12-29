@@ -1,9 +1,7 @@
 package com.naghambest.hd
 
 import android.app.Application
-import android.util.LruCache
 
-import android.media.MediaMetadataRetriever
 
 import android.content.ComponentName
 import android.content.Intent
@@ -44,9 +42,6 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     private val _lastSavedTrack = MutableStateFlow<AudioTrackEntity?>(null)
     val lastSavedTrack: StateFlow<AudioTrackEntity?> = _lastSavedTrack.asStateFlow()
     private val prefs = application.getSharedPreferences(PlaybackService.PREFS, 0)
-    private val notificationArtworkCache = object : LruCache<String, ByteArray>(4 * 1024) {
-        override fun sizeOf(key: String, value: ByteArray): Int = (value.size / 1024).coerceAtLeast(1)
-    }
 
     val tracks: StateFlow<List<AudioTrackEntity>> = repository.active.stateIn(
         viewModelScope, SharingStarted.Eagerly, emptyList()
@@ -341,42 +336,11 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         val request = ++playRequestVersion
         playbackBuildJob?.cancel()
         playbackBuildJob = viewModelScope.launch {
-            val artworkUri = withContext(Dispatchers.IO) {
-                _artworkPath.value?.let { path ->
-                    runCatching {
-                        androidx.core.content.FileProvider.getUriForFile(
-                            app, "${app.packageName}.fileprovider", java.io.File(path)
-                        )
-                    }.getOrNull()
-                }
-            }
-            val embeddedArtwork = if (artworkUri == null) {
-                withContext(Dispatchers.IO) {
-                    notificationArtworkCache.get(track.uri) ?: run {
-                        val retriever = MediaMetadataRetriever()
-                        try {
-                            retriever.setDataSource(app, Uri.parse(track.uri))
-                            retriever.embeddedPicture?.takeIf { it.isNotEmpty() && it.size <= 2_500_000 }
-                                ?.also { notificationArtworkCache.put(track.uri, it) }
-                        } catch (_: Exception) {
-                            null
-                        } finally {
-                            runCatching { retriever.release() }
-                        }
-                    }
-                }
-            } else null
             val mediaItems = withContext(Dispatchers.Default) {
                 windowItems.map { item ->
                     val metadata = MediaMetadata.Builder()
                         .setTitle(item.title)
                         .setArtist("نغم الأفضل")
-                        .apply {
-                            if (item.uri == track.uri) {
-                                if (artworkUri != null) setArtworkUri(artworkUri)
-                                else embeddedArtwork?.let { setArtworkData(it, 3) }
-                            }
-                        }
                         .build()
                     MediaItem.Builder()
                         .setMediaId(item.uri)
