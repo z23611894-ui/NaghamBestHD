@@ -366,7 +366,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onTrackClick = {
                         selected ->
                         playerReturnPage = page
-                        viewModel.playTrack(selected, visiblePlaybackQueue)
+                        viewModel.playTrack(selected, if (page == AppPage.FAVORITES) favoriteTracks else mainLibraryTracks)
                         page = AppPage.PLAYER
                     },
                     onDelete = viewModel::trashTrack,
@@ -376,7 +376,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onResume = {
                         displayResumeTrack?.let {
                             playerReturnPage = page
-                            viewModel.playTrack(it, visiblePlaybackQueue)
+                            viewModel.playTrack(it, if (page == AppPage.FAVORITES) favoriteTracks else mainLibraryTracks)
                             page = AppPage.PLAYER
                         }
                     },
@@ -394,7 +394,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onResumeLast = {
                         summaryResumeTrack?.let { selected ->
                             playerReturnPage = AppPage.SUMMARIES
-                            viewModel.playTrack(selected, playbackQueue)
+                            viewModel.playTrack(selected, summaryTracks)
                             page = AppPage.PLAYER
                         }
                     },
@@ -404,7 +404,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                         context.getSharedPreferences("nagham_preferences", 0)
                             .edit().putString("last_summary_track_uri", selected.uri).apply()
                         playerReturnPage = AppPage.SUMMARIES
-                        viewModel.playTrack(selected, playbackQueue)
+                        viewModel.playTrack(selected, summaryTracks)
                         page = AppPage.PLAYER
                     },
                     onDelete = viewModel::trashTrack,
@@ -413,7 +413,11 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.PLAYER -> PlayerScreen(
                     viewModel = viewModel,
-                    tracks = visiblePlaybackQueue,
+                    tracks = when (playerReturnPage) {
+                        AppPage.SUMMARIES -> summaryTracks
+                        AppPage.FAVORITES -> favoriteTracks
+                        else -> mainLibraryTracks
+                    },
                     current = current,
                     libraryCount = tracks.size,
                     onLibrary = {
@@ -524,10 +528,21 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         }
         if (playlistOpen) {
             AudioPlaylistSheet(
-                tracks = playbackQueue,
+                tracks = when (playerReturnPage) {
+                    AppPage.SUMMARIES -> summaryTracks
+                    AppPage.FAVORITES -> favoriteTracks
+                    else -> mainLibraryTracks
+                },
                 currentUri = current?.uri,
                 onDismiss = { playlistOpen = false },
-                onSelect = { selected -> viewModel.playTrack(selected, visiblePlaybackQueue) },
+                onSelect = { selected ->
+                    val queue = when (playerReturnPage) {
+                        AppPage.SUMMARIES -> summaryTracks
+                        AppPage.FAVORITES -> favoriteTracks
+                        else -> mainLibraryTracks
+                    }
+                    viewModel.playTrack(selected, queue)
+                },
                 onFavorite = viewModel::toggleFavorite,
                 onRename = viewModel::renameTrack,
                 onDelete = viewModel::trashTrack
