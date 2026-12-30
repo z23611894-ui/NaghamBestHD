@@ -201,6 +201,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     var showFavorites by rememberSaveable { mutableStateOf(false) }
     var playerReturnPage by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var miniPlayerCollapsed by rememberSaveable { mutableStateOf(false) }
+    var lastSummaryTrackUri by rememberSaveable {
+        mutableStateOf(context.getSharedPreferences("nagham_preferences", 0)
+            .getString("last_summary_track_uri", null))
+    }
     val libraryListState = rememberLazyListState()
     val favoritesListState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf("") }
@@ -243,6 +247,11 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     }
     val summaryTracks = remember(libraryTracks) {
         libraryTracks.filter { it.durationMs >= 3_600_000L }
+    }
+    val summaryResumeTrack = remember(summaryTracks, lastSummaryTrackUri, current, lastSavedTrack) {
+        summaryTracks.firstOrNull { it.uri == lastSummaryTrackUri }
+            ?: current?.takeIf { track -> summaryTracks.any { it.uri == track.uri } }
+            ?: lastSavedTrack?.takeIf { track -> summaryTracks.any { it.uri == track.uri } }
     }
     val favoriteResumeTrack = remember(favoriteTracks, current, lastSavedTrack) {
         current?.takeIf { candidate -> favoriteTracks.any { it.uri == candidate.uri } }
@@ -350,9 +359,9 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     listState = rememberLazyListState(),
                     tracks = summaryTracks,
                     current = current,
-                    resumeTrack = displayResumeTrack,
+                    resumeTrack = summaryResumeTrack,
                     onResumeLast = {
-                        displayResumeTrack?.let { selected ->
+                        summaryResumeTrack?.let { selected ->
                             playerReturnPage = AppPage.SUMMARIES
                             viewModel.playTrack(selected, playbackQueue)
                             page = AppPage.PLAYER
@@ -360,6 +369,9 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     },
                     onBack = { page = AppPage.LIBRARY },
                     onTrackClick = { selected ->
+                        lastSummaryTrackUri = selected.uri
+                        context.getSharedPreferences("nagham_preferences", 0)
+                            .edit().putString("last_summary_track_uri", selected.uri).apply()
                         playerReturnPage = AppPage.SUMMARIES
                         viewModel.playTrack(selected, playbackQueue)
                         page = AppPage.PLAYER
@@ -597,32 +609,19 @@ private fun LibraryScreen(
     }
     val scope = rememberCoroutineScope()
     val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
+    var searchExpanded by rememberSaveable { mutableStateOf(search.isNotBlank()) }
+    val navigationBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            LibraryBrandHeader()
-            LibraryActionStrip(
-                showFavorites = showFavorites,
-                onAll = { if (showFavorites) onToggleFavorites() },
-                onFavorites = { if (!showFavorites) onToggleFavorites() },
-                onPlayer = onOpenPlayer,
-                onTrash = onTrash,
-                onDuplicates = onDuplicates,
-                onVideo = onVideo,
-                onConverter = onConverter,
+            LibraryTopControls(
+                count = tracks.size,
+                sortMode = sortMode,
+                onSort = onSort,
                 onSettings = onSettings,
-                onSummaries = onSummaries
+                onToggleSearch = { searchExpanded = !searchExpanded }
             )
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
-            SearchField(search, onSearch)
-            SortBar(sortMode, onSort)
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(screenTitle, color = Champagne, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Spacer(Modifier.weight(1f))
-                Text("${tracks.size} ملف", color = TextMuted, fontSize = 11.sp)
-            }
+            if (searchExpanded || search.isNotBlank()) SearchField(search, onSearch)
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
                 if (tracks.isEmpty()) {
                     EmptyLibrary(modifier = Modifier.align(Alignment.Center))
@@ -631,7 +630,7 @@ private fun LibraryScreen(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
                         modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp + navigationBarBottomInset),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
@@ -647,7 +646,8 @@ private fun LibraryScreen(
                         }
                     }
                     FastScroller(
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(24.dp),
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                            .padding(bottom = 100.dp + navigationBarBottomInset).width(24.dp),
                         listState = listState,
                         itemCount = tracks.size
                     )
@@ -656,7 +656,8 @@ private fun LibraryScreen(
         }
         if (current != null || lastSavedTrack != null) {
             Box(
-                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 78.dp)
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 108.dp + navigationBarBottomInset)
                     .size(46.dp).clip(CircleShape).background(NaghamOrangeBrush)
                     .border(1.dp, NaghamOrangeBorder, CircleShape).clickable(onClick = onResume),
                 contentAlignment = Alignment.Center
@@ -664,6 +665,49 @@ private fun LibraryScreen(
                 Icon(Icons.Default.History, "استئناف آخر مقطع", tint = Color.White, modifier = Modifier.size(25.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun LibraryTopControls(
+    count: Int,
+    sortMode: SortMode,
+    onSort: (SortMode) -> Unit,
+    onSettings: () -> Unit,
+    onToggleSearch: () -> Unit
+) {
+    var sortExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        IconButton(onClick = onSettings, modifier = Modifier.size(39.dp)) {
+            Icon(Icons.Default.Settings, "الإعدادات", tint = Champagne)
+        }
+        Box {
+            IconButton(onClick = { sortExpanded = true }, modifier = Modifier.size(39.dp)) {
+                Icon(Icons.Default.Sort, "الترتيب حسب", tint = Champagne)
+            }
+            DropdownMenu(
+                expanded = sortExpanded,
+                onDismissRequest = { sortExpanded = false },
+                modifier = Modifier.background(SurfaceDark).heightIn(max = 440.dp)
+            ) {
+                SortMode.entries.forEach { mode ->
+                    DropdownMenuItem(
+                        text = { Text(mode.title, color = if (mode == sortMode) Champagne else TextMain) },
+                        onClick = { onSort(mode); sortExpanded = false }
+                    )
+                }
+            }
+        }
+        IconButton(onClick = onToggleSearch, modifier = Modifier.size(39.dp)) {
+            Icon(Icons.Default.Search, "البحث", tint = Champagne)
+        }
+        Spacer(Modifier.weight(1f))
+        Text("$count ملف", color = Champagne, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
