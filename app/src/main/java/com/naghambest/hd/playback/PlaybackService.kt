@@ -124,8 +124,14 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
-        val activityIntent = Intent(this, com.naghambest.hd.MainActivity::class.java)
-        val sessionActivity = PendingIntent.getActivity(this, 0, activityIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val activityIntent = Intent(this, com.naghambest.hd.MainActivity::class.java).apply {
+            action = "com.naghambest.hd.OPEN_PLAYER"
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivity = PendingIntent.getActivity(
+            this, 0, activityIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         mediaSession = MediaSession.Builder(this, player)
             .setId("nagham_music_session")
             .setSessionActivity(sessionActivity)

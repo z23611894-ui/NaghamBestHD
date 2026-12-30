@@ -231,11 +231,19 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             delay(160L)
             val query = search.trim()
             value = withContext(Dispatchers.Default) {
-                val normalizedQuery = query.map { ch -> when (ch.code) { in 1632..1641 -> (ch.code - 1584).toChar(); in 1776..1785 -> (ch.code - 1728).toChar(); else -> ch } }.joinToString("")
-                val numericId = normalizedQuery.toIntOrNull()
+                val normalizedQuery = query.map { ch ->
+                    when (ch.code) {
+                        in 1632..1641 -> (ch.code - 1584).toChar()
+                        in 1776..1785 -> (ch.code - 1728).toChar()
+                        else -> ch
+                    }
+                }.joinToString("")
+                val numericText = normalizedQuery.filter { it.isDigit() }
+                val numericId = numericText.toIntOrNull()
                 playbackQueue.filter { track ->
-                    if (numericId != null) track.trackNumber == numericId
-                    else track.title.contains(query, ignoreCase = true)
+                    if (numericId != null && numericText.isNotEmpty())
+                        track.trackNumber == numericId
+                    else track.title.contains(normalizedQuery, ignoreCase = true)
                 }
             }
         }
@@ -423,6 +431,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 page == AppPage.SUMMARIES
             ) {
                 LibraryBottomNavigation(
+                    currentPage = page,
                     showFavorites = page == AppPage.FAVORITES,
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onLibrary = {
@@ -2454,6 +2463,7 @@ private fun AudioVideoBottomNavigation(
 
 @Composable
 private fun LibraryBottomNavigation(
+    currentPage: AppPage,
     showFavorites: Boolean,
     modifier: Modifier = Modifier,
     onLibrary: () -> Unit,
@@ -2480,9 +2490,9 @@ private fun LibraryBottomNavigation(
         verticalAlignment = Alignment.CenterVertically
     ) {
         BottomNavItem(Icons.Default.VideoLibrary, "الفيديو", false, Modifier.width(78.dp), onVideo)
-        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", !showFavorites, Modifier.width(78.dp), onLibrary)
-        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", false, Modifier.width(78.dp), onSummaries)
-        BottomNavItem(Icons.Default.Favorite, "المفضلة", showFavorites, Modifier.width(78.dp), onFavorites)
+        BottomNavItem(Icons.Default.LibraryMusic, "الموسيقى", currentPage == AppPage.LIBRARY, Modifier.width(78.dp), onLibrary)
+        BottomNavItem(Icons.Default.FolderOpen, "الملخصات", currentPage == AppPage.SUMMARIES, Modifier.width(78.dp), onSummaries)
+        BottomNavItem(Icons.Default.Favorite, "المفضلة", currentPage == AppPage.FAVORITES, Modifier.width(78.dp), onFavorites)
         BottomNavItem(Icons.Default.MusicNote, "المشغل", false, Modifier.width(78.dp), onPlayer)
         BottomNavItem(Icons.Default.DeleteSweep, "السلة", false, Modifier.width(78.dp), onTrash)
         BottomNavItem(Icons.Default.FindReplace, "التطابق", false, Modifier.width(78.dp), onDuplicates)

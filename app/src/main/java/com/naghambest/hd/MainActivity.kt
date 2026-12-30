@@ -62,7 +62,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleAudioIntent(source: Intent?) {
-        if (source?.action == Intent.ACTION_VIEW) source.data?.let(viewModel::openAudio)
+        when (source?.action) {
+            Intent.ACTION_VIEW -> source.data?.let(viewModel::openAudio)
+            "com.naghambest.hd.OPEN_PLAYER" -> viewModel.requestPlayerOpen()
+        }
     }
 
     override fun onResume() {

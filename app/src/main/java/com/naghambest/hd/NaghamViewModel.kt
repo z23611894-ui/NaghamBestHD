@@ -166,6 +166,10 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun requestPlayerOpen() {
+        _openPlayerRequest.value = _openPlayerRequest.value + 1
+    }
+
     fun openAudio(uri: Uri) = viewModelScope.launch {
         runCatching {
             val track = tracks.value.firstOrNull { it.uri == uri.toString() }
