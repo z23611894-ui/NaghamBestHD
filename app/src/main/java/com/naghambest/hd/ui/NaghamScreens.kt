@@ -224,26 +224,46 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             playbackQueue
         }
     }
-    val libraryTracks by produceState(initialValue = tracks, key1 = playbackQueue, key2 = search) {
+    val numberedLibraryTracks = remember(playbackQueue, showFavorites) {
+        playbackQueue.filter {
+            it.durationMs < 3_600_000L && (!showFavorites || it.isFavorite)
+        }
+    }
+    val libraryDisplayNumbers = remember(numberedLibraryTracks) {
+        numberedLibraryTracks.mapIndexed { index, track ->
+            track.uri to (index + 1)
+        }.toMap()
+    }
+    val libraryTracks by produceState(
+        initialValue = tracks,
+        key1 = playbackQueue,
+        key2 = search,
+        key3 = showFavorites
+    ) {
         if (search.isBlank()) {
             value = playbackQueue
         } else {
             delay(160L)
-            val query = search.trim()
+            val normalizedQuery = search.trim().map { ch ->
+                when (ch.code) {
+                    in 1632..1641 -> (ch.code - 1584).toChar()
+                    in 1776..1785 -> (ch.code - 1728).toChar()
+                    else -> ch
+                }
+            }.joinToString("")
             value = withContext(Dispatchers.Default) {
-                val normalizedQuery = query.map { ch ->
-                    when (ch.code) {
-                        in 1632..1641 -> (ch.code - 1584).toChar()
-                        in 1776..1785 -> (ch.code - 1728).toChar()
-                        else -> ch
+                val numberMatch = Regex(
+                    """^(?:(?:ملف(?: صوتي)?(?: رقم)?|رقم(?: الملف)?)\s*)?(\d+)$"""
+                ).matchEntire(normalizedQuery)
+                val number = numberMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+                if (number != null && number > 0) {
+                    numberedLibraryTracks.getOrNull(number - 1)?.let { listOf(it) }
+                        ?: emptyList()
+                } else {
+                    playbackQueue.filter {
+                        it.title.contains(normalizedQuery, ignoreCase = true)
                     }
-                }.joinToString("")
-                val numericText = normalizedQuery.filter { it.isDigit() }
-                val numericId = numericText.toIntOrNull()
-                playbackQueue.filter { track ->
-                    if (numericId != null && numericText.isNotEmpty())
-                        track.trackNumber == numericId
-                    else track.title.contains(normalizedQuery, ignoreCase = true)
                 }
             }
         }
@@ -319,6 +339,8 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 AppPage.LIBRARY, AppPage.FAVORITES -> LibraryScreen(
                     listState = if (page == AppPage.FAVORITES) favoritesListState else libraryListState,
                     tracks = if (page == AppPage.FAVORITES) favoriteTracks else mainLibraryTracks,
+                    displayNumbers = libraryDisplayNumbers,
+                    resumeTrack = displayResumeTrack,
                     allCount = tracks.count { it.durationMs < 3_600_000L },
                     favoriteCount = tracks.count {
                         it.durationMs < 3_600_000L && it.isFavorite
@@ -608,6 +630,8 @@ private fun AudioPlaylistSheet(
 private fun LibraryScreen(
     listState: LazyListState,
     tracks: List<AudioTrackEntity>,
+    displayNumbers: Map<String, Int>,
+    resumeTrack: AudioTrackEntity?,
     allCount: Int,
     favoriteCount: Int,
     showFavorites: Boolean,
@@ -668,6 +692,14 @@ private fun LibraryScreen(
                 onSettings = onSettings,
                 onToggleSearch = { searchExpanded = !searchExpanded }
             )
+            if (resumeTrack != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    ResumeCard(track = resumeTrack, onClick = onResume)
+                }
+            }
             if (sleepEndsAt > System.currentTimeMillis()) SleepTimerBanner(sleepEndsAt, onCancelSleep)
             if (searchExpanded || search.isNotBlank()) SearchField(search, onSearch)
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
@@ -686,7 +718,8 @@ private fun LibraryScreen(
                                 track = item,
                                 isCurrent = item.uri == current?.uri,
                                 allowArtworkLoad = allowArtworkLoad,
-                                onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "اختيار ملف صوتي رقم ${item.trackNumber}: ${item.title}"); onTrackClick(item) },
+                                displayNumber = displayNumbers[item.uri],
+                                onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "اختيار ملف صوتي رقم ${displayNumbers[item.uri] ?: item.trackNumber}: ${item.title}"); onTrackClick(item) },
                                 onDelete = { onDelete(item) },
                                 onFavorite = { onFavorite(item) },
                                 onRename = { name -> onRename(item.uri, name) }
@@ -700,17 +733,6 @@ private fun LibraryScreen(
                         itemCount = tracks.size
                     )
                 }
-            }
-        }
-        if (current != null || lastSavedTrack != null) {
-            Box(
-                Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 108.dp + navigationBarBottomInset)
-                    .size(46.dp).clip(CircleShape).background(NaghamOrangeBrush)
-                    .border(1.dp, NaghamOrangeBorder, CircleShape).clickable(onClick = onResume),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.History, "استئناف آخر مقطع", tint = Color.White, modifier = Modifier.size(25.dp))
             }
         }
     }
@@ -1088,7 +1110,7 @@ private fun AudioArtwork(
     }
 }
 @Composable
-private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit, onRename: (String) -> Unit, allowArtworkLoad: Boolean = true) {
+private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit, onRename: (String) -> Unit, allowArtworkLoad: Boolean = true, displayNumber: Int? = null) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
             .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
@@ -1106,7 +1128,7 @@ private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () ->
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("ملف صوتي رقم ${track.trackNumber}", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+            Text("ملف صوتي رقم ${displayNumber ?: track.trackNumber}", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
             Text(track.title, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(color = if (track.lastPositionMs > 500L) Color(0xFF26324D) else Color(0xFF182231), shape = RoundedCornerShape(6.dp)) {
