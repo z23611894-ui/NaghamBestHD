@@ -1120,12 +1120,13 @@ private fun VideoPlayerScreen(
     LaunchedEffect(activity, controlsVisible) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-
         if (controlsVisible) {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
             controller.show(WindowInsetsCompat.Type.navigationBars())
         } else {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.navigationBars())
         }
     }
@@ -1277,19 +1278,19 @@ private fun VideoPlayerScreen(
                     .background(Color(0xAA151126)).padding(horizontal = 12.dp, vertical = 7.dp))
         } else if (controlsVisible) {
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xCC080611), Color.Transparent, Color.Transparent, Color(0xDD080611))))) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                        Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 0.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                        Icon(Icons.Default.ArrowForward, "رجوع", tint = SoftText, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                     }
-                    IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                        Icon(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار المقطع", tint = if (repeat) AccentPink else SoftText)
+                    IconButton(onClick = viewModel::toggleRepeat, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                        Icon(if (repeat) Icons.Default.RepeatOne else Icons.Default.Repeat, "تكرار المقطع", tint = if (repeat) AccentPink else SoftText, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                     }
-                    IconButton(onClick = { viewModel.setAudioOnly(!audioOnly) }, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                        Icon(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "تشغيل الصوت فقط", tint = if (audioOnly) AccentPink else SoftText)
+                    IconButton(onClick = { viewModel.setAudioOnly(!audioOnly) }, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                        Icon(if (audioOnly) Icons.Default.Headphones else Icons.Default.Headset, "تشغيل الصوت فقط", tint = if (audioOnly) AccentPink else SoftText, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                     }
                     Box {
-                        IconButton(onClick = { resizeMenuOpen = true }, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                            Icon(Icons.Default.AspectRatio, "نمط حجم الفيديو", tint = Accent)
+                        IconButton(onClick = { resizeMenuOpen = true }, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                            Icon(Icons.Default.AspectRatio, "نمط حجم الفيديو", tint = Accent, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                         }
                         DropdownMenu(expanded = resizeMenuOpen, onDismissRequest = { resizeMenuOpen = false }) {
                             DropdownMenuItem(text = { Text("ملاءمة الفيديو") }, onClick = { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; resizeMenuOpen = false })
@@ -1299,27 +1300,28 @@ private fun VideoPlayerScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onOpenPlaylist, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                        Icon(Icons.Default.PlaylistPlay, "قائمة الفيديوهات", tint = AccentPink)
+                    IconButton(onClick = onOpenPlaylist, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                        Icon(Icons.Default.PlaylistPlay, "قائمة الفيديوهات", tint = AccentPink, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                     }
-                    IconButton(onClick = onSettings, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                        Icon(Icons.Default.Tune, "الإعدادات", tint = Accent)
+                    IconButton(onClick = onSettings, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                        Icon(Icons.Default.Tune, "الإعدادات", tint = Accent, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                     }
-                    IconButton(onClick = { locked = true; controlsVisible = false }, modifier = Modifier.size(if (isLandscape) 29.dp else 34.dp)) {
-                        Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink)
+                    IconButton(onClick = { locked = true; controlsVisible = false }, modifier = Modifier.size(if (isLandscape) 40.dp else 44.dp)) {
+                        Icon(Icons.Default.LockOpen, "قفل الشاشة", tint = AccentPink, modifier = Modifier.size(if (isLandscape) 27.dp else 30.dp))
                     }
                 }
                 Spacer(Modifier.weight(1f))
             Column(
                 Modifier.fillMaxWidth()
+                    .navigationBarsPadding()
                     .background(if (isLandscape) Color(0x70090712) else Color(0xC8090712))
-                    .padding(horizontal = if (isLandscape) 8.dp else 13.dp, vertical = if (isLandscape) 1.dp else 9.dp),
+                    .padding(horizontal = 0.dp, vertical = if (isLandscape) 5.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isLandscape) 0.dp else 6.dp)
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(formatTime(position), color = SoftText, fontSize = 10.sp)
                     Slider(
@@ -1350,9 +1352,9 @@ private fun VideoPlayerScreen(
                                 else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                             }
                         },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
-                        Icon(Icons.Default.ScreenRotation, "تدوير", tint = Accent, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ScreenRotation, "تدوير", tint = Accent, modifier = Modifier.size(27.dp))
                     }
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -1397,10 +1399,10 @@ private fun PlayerControl(
     TextButton(onClick = {
         com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "زر مشغل الفيديو: $label")
         onClick()
-    }, contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp)) {
+    }, contentPadding = PaddingValues(0.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = if (active) AccentPink else SoftText, modifier = Modifier.size(if (large) 36.dp else 23.dp))
-            Text(label, color = if (active) AccentPink else MutedText, fontSize = 8.sp)
+            Icon(icon, null, tint = if (active) AccentPink else SoftText, modifier = Modifier.size(if (large) 46.dp else 30.dp))
+            Text(label, color = if (active) AccentPink else MutedText, fontSize = 9.sp)
         }
     }
 }
