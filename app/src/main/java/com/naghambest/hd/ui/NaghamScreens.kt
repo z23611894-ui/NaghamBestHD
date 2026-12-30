@@ -418,6 +418,44 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
             }
 
+            if (page == AppPage.LIBRARY ||
+                page == AppPage.FAVORITES ||
+                page == AppPage.SUMMARIES
+            ) {
+                LibraryBottomNavigation(
+                    showFavorites = page == AppPage.FAVORITES,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onLibrary = {
+                        showFavorites = false
+                        page = AppPage.LIBRARY
+                    },
+                    onVideo = {
+                        context.startActivity(
+                            Intent(
+                                context,
+                                com.nagham.videoplayer.VideoPlayerActivity::class.java
+                            )
+                        )
+                    },
+                    onSummaries = {
+                        showFavorites = false
+                        page = AppPage.SUMMARIES
+                    },
+                    onSettings = { settingsOpen = true },
+                    onFavorites = {
+                        showFavorites = true
+                        page = AppPage.FAVORITES
+                    },
+                    onPlayer = {
+                        playerReturnPage = page
+                        page = AppPage.PLAYER
+                    },
+                    onTrash = { page = AppPage.TRASH },
+                    onDuplicates = viewModel::removeDuplicates,
+                    onConverter = { page = AppPage.CONVERTER }
+                )
+            }
+
             SnackbarHost(
                 hostState = snackbar,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
@@ -776,7 +814,7 @@ private fun SummaryScreen(
     Column(
         Modifier.fillMaxSize().statusBarsPadding()
             // Extra room above the persistent bottom controls.
-            .padding(horizontal = 12.dp).padding(bottom = 24.dp + navigationBarBottomInset)
+            .padding(horizontal = 12.dp).padding(bottom = 78.dp + navigationBarBottomInset)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 9.dp),
@@ -807,7 +845,7 @@ private fun SummaryScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(end = 26.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp + navigationBarBottomInset),
+                    contentPadding = PaddingValues(bottom = 90.dp + navigationBarBottomInset),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
