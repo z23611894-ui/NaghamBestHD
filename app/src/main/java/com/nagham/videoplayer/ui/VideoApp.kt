@@ -47,16 +47,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -123,6 +119,7 @@ fun VideoApp(viewModel: VideoViewModel) {
     var renameDraft by remember { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var logsReturnToSettings by rememberSaveable { mutableStateOf(false) }
     var mediaListOpen by rememberSaveable { mutableStateOf(false) }
     val mainVideoListState = rememberLazyListState()
     val folderVideoListState = rememberLazyListState()
@@ -176,7 +173,13 @@ fun VideoApp(viewModel: VideoViewModel) {
         when {
             mediaListOpen -> mediaListOpen = false
             page == "player" -> { viewModel.onPlayerScreenClosed(); page = "videos" }
-            page == "logs" -> page = "videos"
+            page == "logs" -> {
+                page = "videos"
+                if (logsReturnToSettings) {
+                    logsReturnToSettings = false
+                    settingsOpen = true
+                }
+            }
             selectedFolderKey != null -> selectedFolderKey = null
         }
     }
@@ -360,7 +363,13 @@ fun VideoApp(viewModel: VideoViewModel) {
                     playlistOpen = mediaListOpen,
                     onOpenPlaylist = { mediaListOpen = true }
                 )
-                "logs" -> ErrorLogsScreen(onBack = { page = "videos" })
+                "logs" -> ErrorLogsScreen(onBack = {
+                    page = "videos"
+                    if (logsReturnToSettings) {
+                        logsReturnToSettings = false
+                        settingsOpen = true
+                    }
+                })
                 "trash" -> TrashScreen(trash, onRestore = viewModel::restore)
                 "folders" -> {
                     if (selectedFolder != null) {
@@ -422,6 +431,7 @@ fun VideoApp(viewModel: VideoViewModel) {
         viewModel = viewModel,
         onClose = { settingsOpen = false },
         onLogs = {
+            logsReturnToSettings = true
             settingsOpen = false
             if (page == "player") viewModel.onPlayerScreenClosed()
             page = "logs"
@@ -785,42 +795,13 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
     var sleepText by remember { mutableStateOf("30") }
 
     val settingsScrollState = rememberScrollState()
-    val density = LocalDensity.current
-    val elasticLimitPx = with(density) { 38.dp.toPx() }
-    var elasticOffset by remember { mutableFloatStateOf(0f) }
-    val elasticConnection = remember(elasticLimitPx) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (available.y != 0f) {
-                    elasticOffset = (elasticOffset + available.y * 0.34f)
-                        .coerceIn(-elasticLimitPx, elasticLimitPx)
-                }
-                return Offset.Zero
-            }
-        }
-    }
-    LaunchedEffect(settingsScrollState.isScrollInProgress) {
-        if (!settingsScrollState.isScrollInProgress && elasticOffset != 0f) {
-            val start = elasticOffset
-            repeat(8) { frame ->
-                elasticOffset = start * (1f - (frame + 1) / 8f)
-                delay(16L)
-            }
-            elasticOffset = 0f
-        }
-    }
 
     ModalBottomSheet(onDismissRequest = onClose, containerColor = CardBg, contentColor = SoftText,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Accent) }) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = 720.dp)
-                .nestedScroll(elasticConnection)
-                .graphicsLayer { translationY = elasticOffset }
+                .clipToBounds()
                 .verticalScroll(settingsScrollState)
                 .padding(horizontal = 16.dp).padding(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Text("إعدادات الفيديو", color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterHorizontally))

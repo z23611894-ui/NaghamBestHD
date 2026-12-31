@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
@@ -59,7 +60,8 @@ class VideoPlayerActivity : ComponentActivity() {
                         appDensity.density,
                         fontScale = appDensity.fontScale
                     ),
-                    LocalLayoutDirection provides LayoutDirection.Rtl
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalOverscrollFactory provides null
                 ) {
                     VideoApp(viewModel)
                 }

@@ -19,6 +19,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.Image
 
 import androidx.compose.foundation.background
@@ -186,7 +187,8 @@ fun NaghamTheme(content: @Composable () -> Unit) {
     }
     val density = LocalDensity.current
     CompositionLocalProvider(
-        LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale = density.fontScale)
+        LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale = density.fontScale),
+        LocalOverscrollFactory provides null
     ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
@@ -204,6 +206,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsSubpageReturn by rememberSaveable { mutableStateOf(false) }
     var displayWidthScale by rememberSaveable {
         mutableFloatStateOf(
             context.getSharedPreferences("nagham_preferences", 0)
@@ -349,6 +352,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         when {
             playlistOpen -> playlistOpen = false
             settingsOpen -> settingsOpen = false
+            page != AppPage.LIBRARY && settingsSubpageReturn -> {
+                settingsSubpageReturn = false
+                settingsOpen = true
+            }
             page == AppPage.PLAYER -> {
                 page = playerReturnPage
                 showFavorites = playerReturnPage == AppPage.FAVORITES
@@ -477,7 +484,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.TRASH -> TrashScreen(
                     items = trash,
-                    onBack = { page = AppPage.LIBRARY },
+                    onBack = {
+                        page = AppPage.LIBRARY
+                        if (settingsSubpageReturn) {
+                            settingsSubpageReturn = false
+                            settingsOpen = true
+                        }
+                    },
                     onRestore = viewModel::restoreTrack,
                     onDelete = { item, askConsent -> viewModel.deleteForever(item, askConsent) },
                     onCompleteDelete = viewModel::completePermanentDelete,
@@ -490,11 +503,23 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onImportAudio = { importLauncher.launch(arrayOf("audio/*")) }
                 )
                 AppPage.COLOR_PREVIEW -> ColorPreviewScreen(
-                    onBack = { page = AppPage.LIBRARY }
+                    onBack = {
+                        page = AppPage.LIBRARY
+                        if (settingsSubpageReturn) {
+                            settingsSubpageReturn = false
+                            settingsOpen = true
+                        }
+                    }
                 )
                 AppPage.ERROR_REPORTS -> ErrorReportsScreen(
                     viewModel = viewModel,
-                    onBack = { page = AppPage.LIBRARY }
+                    onBack = {
+                        page = AppPage.LIBRARY
+                        if (settingsSubpageReturn) {
+                            settingsSubpageReturn = false
+                            settingsOpen = true
+                        }
+                    }
                 )
             }
 
@@ -567,9 +592,21 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     sortMode = sortMode,
                     onSort = selectSort,
                     onClose = { settingsOpen = false },
-                    onOpenTrash = { settingsOpen = false; page = AppPage.TRASH },
-                    onOpenColorPreview = { settingsOpen = false; page = AppPage.COLOR_PREVIEW },
-                    onOpenErrorReports = { settingsOpen = false; page = AppPage.ERROR_REPORTS },
+                    onOpenTrash = {
+                        settingsSubpageReturn = true
+                        settingsOpen = false
+                        page = AppPage.TRASH
+                    },
+                    onOpenColorPreview = {
+                        settingsSubpageReturn = true
+                        settingsOpen = false
+                        page = AppPage.COLOR_PREVIEW
+                    },
+                    onOpenErrorReports = {
+                        settingsSubpageReturn = true
+                        settingsOpen = false
+                        page = AppPage.ERROR_REPORTS
+                    },
                     displayWidthScale = displayWidthScale,
                     onDisplayWidthScaleChange = {
                         displayWidthScale = it.coerceIn(0.70f, 1.30f)
