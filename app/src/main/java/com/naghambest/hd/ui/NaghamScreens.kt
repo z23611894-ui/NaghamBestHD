@@ -1740,7 +1740,7 @@ private fun PlayerScreen(
                     )
                 } else {
                     androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.nagham_mv),
+                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.nagham_music_cover),
                         contentDescription = "غلاف افتراضي",
                         modifier = coverModifier,
                         contentScale = coverScale
@@ -1882,7 +1882,7 @@ private fun PlayerScreen(
                         steps = 21
                     )
 
-                    Text("تكبير الصورة: ${coverZoom.format(2)}x", color = TextMain, fontSize = 12.sp)
+                    Text("تكبير الصورة: ${String.format(Locale.US, "%.2f", coverZoom)}x", color = TextMain, fontSize = 12.sp)
                     Slider(
                         value = coverZoom,
                         onValueChange = { coverZoom = it },
