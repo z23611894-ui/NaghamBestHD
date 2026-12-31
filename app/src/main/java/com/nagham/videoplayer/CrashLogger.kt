@@ -17,12 +17,12 @@ object CrashLogger {
     private const val FILE_NAME = "video-player-errors.log"
     private const val MAX_BYTES = 512 * 1024L
     private const val MAX_TAIL = 256 * 1024
-    private const val PREFS = "video_diagnostics"
-    private const val ENABLED = "enabled"
+    private const val PREFS = "nagham_prefs"
+    private const val ENABLED = "error_logging_enabled"
     private val writer = Executors.newSingleThreadExecutor { task -> Thread(task, "Nagham-Video-Log-IO").apply { isDaemon = true } }
 
     fun enabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, true)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ENABLED, false)
 
     fun setEnabled(context: Context, value: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ENABLED, value).apply()

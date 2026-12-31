@@ -51,6 +51,7 @@ object AppDiagnosticsRecorder {
     }
 
     fun recordEvent(context: Context, category: String, message: String, throwable: Throwable? = null) {
+        if (!com.naghambest.hd.CrashHandler.isEnabled(context)) return
         val app = context.applicationContext
         val detail = if (throwable != null) message + "\n" + throwable.stackTraceToString() else message
         runCatching {
@@ -78,6 +79,7 @@ object AppDiagnosticsRecorder {
 
     @Synchronized
     fun startMainThreadJankMonitor(context: Context, thresholdMs: Long = 120L) {
+        if (!com.naghambest.hd.CrashHandler.isEnabled(context)) return
         if (running) return
         appContext = context.applicationContext
         running = true

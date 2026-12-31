@@ -2258,6 +2258,13 @@ private fun SettingsSheet(
                     onCheckedChange = {
                         errorLoggingEnabled = it
                         CrashHandler.setEnabled(context, it)
+                        if (it) {
+                            com.nagham.videoplayer.CrashLogger.setEnabled(context, true)
+                            com.nagham.diagnostics.AppDiagnosticsRecorder.startMainThreadJankMonitor(context)
+                        } else {
+                            com.nagham.diagnostics.AppDiagnosticsRecorder.stopMainThreadJankMonitor()
+                            com.nagham.videoplayer.CrashLogger.setEnabled(context, false)
+                        }
                     },
                     colors = SwitchDefaults.colors(checkedThumbColor = Obsidian, checkedTrackColor = Champagne)
                 )

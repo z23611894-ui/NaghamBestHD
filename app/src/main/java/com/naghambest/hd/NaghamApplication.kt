@@ -15,6 +15,8 @@ class NaghamApplication : Application() {
         // CrashLogger records fatal video/UI exceptions, then delegates to CrashHandler.
         CrashHandler.init(this)
         com.nagham.videoplayer.CrashLogger.install(this)
-        com.nagham.diagnostics.AppDiagnosticsRecorder.startMainThreadJankMonitor(this)
+        if (CrashHandler.isEnabled(this)) {
+            com.nagham.diagnostics.AppDiagnosticsRecorder.startMainThreadJankMonitor(this)
+        }
     }
 }

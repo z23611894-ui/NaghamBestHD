@@ -16,7 +16,7 @@ object CrashHandler {
     private const val KEY_ENABLED = "error_logging_enabled"
 
     fun isEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+        return context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
@@ -26,7 +26,7 @@ object CrashHandler {
     fun init(context: Context) {
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            saveCrash(context, throwable, "FATAL_CRASH")
+            if (isEnabled(context)) saveCrash(context, throwable, "FATAL_CRASH")
             defaultHandler?.uncaughtException(thread, throwable)
         }
     }
