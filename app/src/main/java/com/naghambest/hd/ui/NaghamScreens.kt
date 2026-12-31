@@ -787,16 +787,44 @@ private fun LibraryScreen(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp + navigationBarBottomInset),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
+                        items(
+                            tracks,
+                            key = { item -> item.uri },
+                            contentType = { "audio-row" }
+                        ) { item ->
+                            val rowNumber = displayNumbers[item.uri]
+
+                            val rowClick = remember(
+                                item, rowNumber, onTrackClick, context
+                            ) {
+                                {
+                                    com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(
+                                        context,
+                                        "اختيار ملف صوتي رقم ${rowNumber ?: item.trackNumber}: ${item.title}"
+                                    )
+                                    onTrackClick(item)
+                                }
+                            }
+
+                            val rowDelete = remember(item, onDelete) {
+                                { onDelete(item) }
+                            }
+                            val rowFavorite = remember(item, onFavorite) {
+                                { onFavorite(item) }
+                            }
+                            val rowRename: (String) -> Unit = remember(item.uri, onRename) {
+                                { name -> onRename(item.uri, name) }
+                            }
+
                             AudioRow(
                                 track = item,
                                 isCurrent = item.uri == current?.uri,
                                 allowArtworkLoad = allowArtworkLoad,
-                                displayNumber = displayNumbers[item.uri],
-                                onClick = { com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(context, "اختيار ملف صوتي رقم ${displayNumbers[item.uri] ?: item.trackNumber}: ${item.title}"); onTrackClick(item) },
-                                onDelete = { onDelete(item) },
-                                onFavorite = { onFavorite(item) },
-                                onRename = { name -> onRename(item.uri, name) }
+                                displayNumber = rowNumber,
+                                onClick = rowClick,
+                                onDelete = rowDelete,
+                                onFavorite = rowFavorite,
+                                onRename = rowRename
                             )
                         }
                     }
@@ -953,15 +981,32 @@ private fun SummaryScreen(
                     contentPadding = PaddingValues(bottom = 90.dp + navigationBarBottomInset),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    itemsIndexed(tracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio-row" }) { _, item ->
+                    items(
+                        tracks,
+                        key = { item -> item.uri },
+                        contentType = { "audio-row" }
+                    ) { item ->
+                        val rowClick = remember(item, onTrackClick) {
+                            { onTrackClick(item) }
+                        }
+                        val rowDelete = remember(item, onDelete) {
+                            { onDelete(item) }
+                        }
+                        val rowFavorite = remember(item, onFavorite) {
+                            { onFavorite(item) }
+                        }
+                        val rowRename: (String) -> Unit = remember(item.uri, onRename) {
+                            { name -> onRename(item.uri, name) }
+                        }
+
                         AudioRow(
                             track = item,
                             isCurrent = item.uri == current?.uri,
                             allowArtworkLoad = allowArtworkLoad,
-                            onClick = { onTrackClick(item) },
-                            onDelete = { onDelete(item) },
-                            onFavorite = { onFavorite(item) },
-                            onRename = { name -> onRename(item.uri, name) }
+                            onClick = rowClick,
+                            onDelete = rowDelete,
+                            onFavorite = rowFavorite,
+                            onRename = rowRename
                         )
                     }
                 }
@@ -1127,32 +1172,52 @@ private fun rememberArtworkLoadingAllowed(listState: LazyListState): Boolean {
     return allowed
 }
 
+
 @Composable
 private fun AudioArtwork(
-    track: AudioTrackEntity,
+    trackUri: String,
+    trackTitle: String,
     modifier: Modifier = Modifier,
     allowLoad: Boolean = true
 ) {
     val context = LocalContext.current
-    var bitmap by remember(track.uri) {
-        mutableStateOf(audioArtworkCache.get(track.uri)?.takeUnless { it.isRecycled }?.asImageBitmap())
+    var bitmap by remember(trackUri) {
+        mutableStateOf(
+            audioArtworkCache.get(trackUri)
+                ?.takeUnless { it.isRecycled }
+                ?.asImageBitmap()
+        )
     }
-    LaunchedEffect(track.uri, allowLoad) {
-        if (bitmap == null && allowLoad && audioArtworkMisses.get(track.uri) != true) {
+
+    LaunchedEffect(trackUri, allowLoad) {
+        if (bitmap == null && allowLoad && audioArtworkMisses.get(trackUri) != true) {
             val decoded = withContext(audioArtworkDispatcher) {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    retriever.setDataSource(context, Uri.parse(track.uri))
+                    retriever.setDataSource(context, Uri.parse(trackUri))
                     val bytes = retriever.embeddedPicture
+
                     if (bytes != null && bytes.size <= 2_500_000) {
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        val bounds = BitmapFactory.Options().apply {
+                            inJustDecodeBounds = true
+                        }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
                         if (bounds.outWidth > 0 && bounds.outHeight > 0) {
                             var sampleSize = 1
                             val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
-                            while (largestSide > 256 * sampleSize && sampleSize < 32) sampleSize *= 2
-                            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+
+                            while (largestSide > 256 * sampleSize && sampleSize < 32) {
+                                sampleSize *= 2
+                            }
+
+                            val options = BitmapFactory.Options().apply {
+                                inSampleSize = sampleSize
+                            }
+
+                            BitmapFactory.decodeByteArray(
+                                bytes, 0, bytes.size, options
+                            )
                         } else null
                     } else null
                 } catch (_: Exception) {
@@ -1161,161 +1226,339 @@ private fun AudioArtwork(
                     runCatching { retriever.release() }
                 }
             }
+
             if (decoded != null && !decoded.isRecycled) {
-                audioArtworkCache.put(track.uri, decoded)
+                audioArtworkCache.put(trackUri, decoded)
                 bitmap = decoded.asImageBitmap()
             } else {
-                audioArtworkMisses.put(track.uri, true)
+                audioArtworkMisses.put(trackUri, true)
             }
         }
     }
+
     if (bitmap != null) {
         Image(
             bitmap = bitmap!!,
-            contentDescription = "غلاف ${track.title}",
+            contentDescription = "غلاف $trackTitle",
             modifier = modifier,
             contentScale = ContentScale.Fit,
             alignment = Alignment.TopCenter
         )
     } else {
         Box(modifier, contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.MusicNote, null, tint = Color.White, modifier = Modifier.size(23.dp))
+            Icon(
+                Icons.Default.MusicNote,
+                null,
+                tint = Color.White,
+                modifier = Modifier.size(23.dp)
+            )
         }
     }
 }
+
 @Composable
-private fun AudioRow(track: AudioTrackEntity, isCurrent: Boolean, onClick: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit, onRename: (String) -> Unit, allowArtworkLoad: Boolean = true, displayNumber: Int? = null) {
+private fun AudioRow(
+    track: AudioTrackEntity,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    onFavorite: () -> Unit,
+    onRename: (String) -> Unit,
+    allowArtworkLoad: Boolean = true,
+    displayNumber: Int? = null
+) {
+    val ctx = LocalContext.current
+
+    val numberLabel = remember(displayNumber, track.trackNumber) {
+        "ملف صوتي رقم ${displayNumber ?: track.trackNumber}"
+    }
+    val resumeLabel = remember(track.lastPositionMs) {
+        if (track.lastPositionMs > 500L) {
+            "متابعة ${formatTime(track.lastPositionMs)}"
+        } else {
+            "جديد"
+        }
+    }
+    val durationLabel = remember(track.durationMs) {
+        formatTime(track.durationMs)
+    }
+    val sizeLabel = remember(track.sizeBytes) {
+        formatSize(track.sizeBytes)
+    }
+    val hasResume = track.lastPositionMs > 500L
+
+    var menuOpen by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var deleteConfirm by remember { mutableStateOf(false) }
+    var newName by remember(track.title) { mutableStateOf(track.title) }
+
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
             .background(if (isCurrent) Color(0xFF1B2336) else CardDark)
-            .then(if (isCurrent) Modifier.border(1.dp, Champagne, RoundedCornerShape(13.dp)) else Modifier)
-            .clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 9.dp),
+            .then(
+                if (isCurrent) {
+                    Modifier.border(1.dp, Champagne, RoundedCornerShape(13.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 9.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF17213A), Color(0xFF9B542F), Color(0xFFD98745))))
-                .border(0.8.dp, Champagne, RoundedCornerShape(11.dp)),
-            contentAlignment = Alignment.Center
+        // منطقة المحتوى وحدها قابلة للنقر؛ زر القائمة مستقل عنها.
+        Row(
+            Modifier
+                .weight(1f)
+                .clickable(onClick = onClick),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            AudioArtwork(track, Modifier.fillMaxSize().clip(RoundedCornerShape(11.dp)), allowLoad = allowArtworkLoad)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("ملف صوتي رقم ${displayNumber ?: track.trackNumber}", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
-            Text(track.title, color = if (isCurrent) Champagne else TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(color = if (track.lastPositionMs > 500L) Color(0xFF26324D) else Color(0xFF182231), shape = RoundedCornerShape(6.dp)) {
-                    Text(
-                        if (track.lastPositionMs > 500L) "متابعة ${formatTime(track.lastPositionMs)}" else "جديد",
-                        color = if (track.lastPositionMs > 500L) Champagne else TextMuted,
-                        fontSize = 9.sp,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFF17213A),
+                                Color(0xFF9B542F),
+                                Color(0xFFD98745)
+                            )
+                        )
                     )
+                    .border(0.8.dp, Champagne, RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                AudioArtwork(
+                    trackUri = track.uri,
+                    trackTitle = track.title,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(11.dp)),
+                    allowLoad = allowArtworkLoad
+                )
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    numberLabel,
+                    color = TextMuted,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Medium
+                )
+
+                Text(
+                    track.title,
+                    color = if (isCurrent) Champagne else TextMain,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = if (hasResume) {
+                            Color(0xFF26324D)
+                        } else {
+                            Color(0xFF182231)
+                        },
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            resumeLabel,
+                            color = if (hasResume) Champagne else TextMuted,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(
+                                horizontal = 6.dp,
+                                vertical = 3.dp
+                            )
+                        )
+                    }
+
+                    Text(durationLabel, color = TextMuted, fontSize = 9.sp)
+                    Text(sizeLabel, color = TextMuted, fontSize = 9.sp)
                 }
-                Text(formatTime(track.durationMs), color = TextMuted, fontSize = 9.sp)
-                Text(formatSize(track.sizeBytes), color = TextMuted, fontSize = 9.sp)
             }
         }
-        val ctx = androidx.compose.ui.platform.LocalContext.current
-        var menuOpen by remember { mutableStateOf(false) }
-        var renameOpen by remember { mutableStateOf(false) }
-        var deleteConfirm by remember { mutableStateOf(false) }
-        var newName by remember(track.title) { mutableStateOf(track.title) }
+
         Box {
             IconButton(
                 onClick = { menuOpen = true },
-                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(NaghamOrangeBrush)
                     .border(1.dp, NaghamOrangeBorder, RoundedCornerShape(10.dp))
             ) {
-                Icon(Icons.Default.MoreVert, "خيارات", tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(
+                    Icons.Default.MoreVert,
+                    "خيارات",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
             }
+
             if (menuOpen) {
-                DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("مشاركة") },
-                    leadingIcon = { Icon(Icons.Default.Share, null, tint = Champagne) },
-                    onClick = {
-                        menuOpen = false
-                        runCatching {
-                            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "audio/*"
-                                putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.parse(track.uri))
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                DropdownMenu(
+                    expanded = true,
+                    onDismissRequest = { menuOpen = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("مشاركة") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Share, null, tint = Champagne)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            runCatching {
+                                val share = android.content.Intent(
+                                    android.content.Intent.ACTION_SEND
+                                ).apply {
+                                    type = "audio/*"
+                                    putExtra(
+                                        android.content.Intent.EXTRA_STREAM,
+                                        android.net.Uri.parse(track.uri)
+                                    )
+                                    addFlags(
+                                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                }
+                                ctx.startActivity(
+                                    android.content.Intent.createChooser(
+                                        share,
+                                        "مشاركة الملف الصوتي"
+                                    )
+                                )
                             }
-                            ctx.startActivity(android.content.Intent.createChooser(share, "مشاركة الملف الصوتي"))
                         }
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("تعديل الاسم") },
-                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = Champagne) },
-                    onClick = {
-                        menuOpen = false
-                        newName = track.title
-                        renameOpen = true
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(if (track.isFavorite) "إزالة من المفضلة" else "إضافة إلى المفضلة") },
-                    leadingIcon = { Icon(if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = Champagne) },
-                    onClick = { menuOpen = false; onFavorite() }
-                )
-                DropdownMenuItem(
-                    text = { Text("حذف", color = Danger) },
-                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = Danger) },
-                    onClick = {
-                        menuOpen = false
-                        deleteConfirm = true
-                    }
-                )
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text("تعديل الاسم") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Edit, null, tint = Champagne)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            newName = track.title
+                            renameOpen = true
+                        }
+                    )
+
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (track.isFavorite) {
+                                    "إزالة من المفضلة"
+                                } else {
+                                    "إضافة إلى المفضلة"
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                if (track.isFavorite) {
+                                    Icons.Default.Favorite
+                                } else {
+                                    Icons.Default.FavoriteBorder
+                                },
+                                null,
+                                tint = Champagne
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onFavorite()
+                        }
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text("حذف", color = Danger) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                null,
+                                tint = Danger
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            deleteConfirm = true
+                        }
+                    )
                 }
             }
         }
-        if (renameOpen) {
-            AlertDialog(
-                onDismissRequest = { renameOpen = false },
-                title = { Text("تعديل الاسم", color = Champagne) },
-                text = {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        singleLine = true,
-                        label = { Text("الاسم الجديد") }
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
+    }
+
+    if (renameOpen) {
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            title = { Text("تعديل الاسم", color = Champagne) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                    label = { Text("الاسم الجديد") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
                         val safeName = newName.trim()
                         if (safeName.isNotBlank()) onRename(safeName)
                         renameOpen = false
-                    }) {
-                        Text("حفظ", color = Champagne)
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { renameOpen = false }) {
-                        Text("إلغاء", color = TextMuted)
-                    }
+                ) {
+                    Text("حفظ", color = Champagne)
                 }
-            )
-        }
-        if (deleteConfirm) {
-            AlertDialog(
-                onDismissRequest = { deleteConfirm = false },
-                title = { Text("تأكيد حذف المقطع", color = Champagne) },
-                text = { Text("سيتم نقل هذا المقطع إلى سلة المهملات. هل تريد المتابعة؟", color = TextMuted) },
-                confirmButton = {
-                    TextButton(onClick = { deleteConfirm = false; onDelete() }) {
-                        Text("نقل إلى السلة", color = Danger)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { deleteConfirm = false }) { Text("إلغاء", color = TextMuted) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) {
+                    Text("إلغاء", color = TextMuted)
                 }
-            )
-        }
+            }
+        )
+    }
+
+    if (deleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { deleteConfirm = false },
+            title = { Text("تأكيد حذف المقطع", color = Champagne) },
+            text = {
+                Text(
+                    "سيتم نقل هذا المقطع إلى سلة المهملات. هل تريد المتابعة؟",
+                    color = TextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("نقل إلى السلة", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirm = false }) {
+                    Text("إلغاء", color = TextMuted)
+                }
+            }
+        )
     }
 }
 
@@ -1724,7 +1967,7 @@ private fun PlayerScreen(
                 Modifier.fillMaxWidth().height(coverHeight.dp).clip(RoundedCornerShape(25.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF101725), Color(0xFF080B12), Color(0xFF1A2030))))
                     .border(1.2.dp, RoyalGold, RoundedCornerShape(25.dp))
-                    .clickable { showCoverDialog = true }
+                    .clickable { onArtwork() }
                     .pointerInput(current?.uri, tracks) {
                         var drag = 0f
                         detectHorizontalDragGestures(
@@ -1767,8 +2010,21 @@ private fun PlayerScreen(
                         contentScale = coverScale
                     )
                 }
-                Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
-                    Icon(Icons.Default.PhotoCamera, null, tint = Champagne, modifier = Modifier.size(18.dp))
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { showCoverDialog = true }
+                        .padding(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.PhotoCamera,
+                        "محرر الغلاف",
+                        tint = Champagne,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
             Spacer(Modifier.height(13.dp))
@@ -2137,58 +2393,6 @@ private fun SettingsSheet(
     var emptyLibraryConfirm by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
     val settingsScrollState = rememberScrollState()
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val elasticLimitPx = with(density) { 30.dp.toPx() }
-
-    // Spring overscroll: bounded displacement, then a natural return to zero.
-    val elasticOffset = remember {
-        androidx.compose.animation.core.Animatable(0f)
-    }
-
-    val elasticConnection = remember(elasticLimitPx, settingsScrollState) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                val atTop = settingsScrollState.value == 0
-                val atBottom =
-                    settingsScrollState.value >= settingsScrollState.maxValue
-
-                val pullingPastEdge =
-                    (available.y > 0f && atTop) ||
-                    (available.y < 0f && atBottom)
-
-                if (pullingPastEdge) {
-                    val target = (
-                        elasticOffset.value + available.y * 0.22f
-                    ).coerceIn(-elasticLimitPx, elasticLimitPx)
-
-                    scope.launch {
-                        elasticOffset.snapTo(target)
-                    }
-                }
-
-                return Offset.Zero
-            }
-
-            override suspend fun onPostFling(
-                consumed: androidx.compose.ui.unit.Velocity,
-                available: androidx.compose.ui.unit.Velocity
-            ): androidx.compose.ui.unit.Velocity {
-                elasticOffset.animateTo(
-                    targetValue = 0f,
-                    animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = 0.62f,
-                        stiffness = 420f
-                    )
-                )
-                return androidx.compose.ui.unit.Velocity.Zero
-            }
-        }
-    }
 
     LaunchedEffect(deleteArmed) {
         if (deleteArmed) {
@@ -2198,8 +2402,9 @@ private fun SettingsSheet(
     }
 
     Column(
-        Modifier.fillMaxWidth().fillMaxHeight(0.94f).nestedScroll(elasticConnection)
-            .graphicsLayer { translationY = elasticOffset.value }.verticalScroll(settingsScrollState)
+        Modifier.fillMaxWidth().fillMaxHeight(0.94f)
+            .clipToBounds()
+            .verticalScroll(settingsScrollState)
             .padding(horizontal = 16.dp).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
