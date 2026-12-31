@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
@@ -57,11 +58,10 @@ class VideoPlayerActivity : ComponentActivity() {
                     LocalDensity provides androidx.compose.ui.unit.Density(
                         appDensity.density,
                         fontScale = 1f
-                    )
+                    ),
+                    LocalLayoutDirection provides LayoutDirection.Rtl
                 ) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        VideoApp(viewModel)
-                    }
+                    VideoApp(viewModel)
                 }
             }
         }
