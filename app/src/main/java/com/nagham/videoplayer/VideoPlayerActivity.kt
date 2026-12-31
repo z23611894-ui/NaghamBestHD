@@ -57,7 +57,7 @@ class VideoPlayerActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalDensity provides androidx.compose.ui.unit.Density(
                         appDensity.density,
-                        fontScale = 1f
+                        fontScale = appDensity.fontScale
                     ),
                     LocalLayoutDirection provides LayoutDirection.Rtl
                 ) {

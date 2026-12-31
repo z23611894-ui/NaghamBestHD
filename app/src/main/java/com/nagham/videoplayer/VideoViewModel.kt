@@ -291,8 +291,11 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         seekTo((player.currentPosition + seconds.toLong() * 1_000L).coerceIn(0L, max))
     }
     private fun saveCurrentPosition(overridePosition: Long? = null) {
-        val uri = _controller.value?.currentMediaItem?.mediaId ?: _currentVideo.value?.uri ?: return
-        val pos = (overridePosition ?: _controller.value?.currentPosition ?: _position.value).coerceAtLeast(0L)
+        val player = _controller.value
+        val activeUri = player?.currentMediaItem?.mediaId
+        val uri = activeUri ?: _currentVideo.value?.uri ?: return
+        val savedPosition = if (activeUri == uri) player?.currentPosition ?: _position.value else _position.value
+        val pos = (overridePosition ?: savedPosition).coerceAtLeast(0L)
         prefs.edit().putLong("pos_$uri", pos).putString(VideoPlaybackService.KEY_LAST, uri).apply()
         viewModelScope.launch(Dispatchers.IO) { runCatching { repository.updatePosition(uri, pos) }
             .onFailure { CrashLogger.record(app, "PERSIST_POSITION", it) } }
@@ -418,24 +421,33 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
             ))
         } catch (e: Exception) { CrashLogger.record(app, "SHARE_VIDEO", e); _message.value = "تعذرت مشاركة الفيديو" }
     }
-    fun onPlayerScreenClosed() {
+    private fun closeVideoSession() {
+        if (_audioOnly.value) return
+
         saveCurrentPosition()
-        if (!_audioOnly.value) {
-            _controller.value?.apply {
-                pause()
-                clearMediaItems()
-            }
+
+        val future = controllerFuture
+        _controller.value = null
+        controllerFuture = null
+        controllerConnecting = false
+
+        future?.let {
+            runCatching { MediaController.releaseFuture(it) }
+        }
+
+        runCatching {
+            app.startService(
+                Intent(app, VideoPlaybackService::class.java)
+                    .setAction(VideoPlaybackService.ACTION_CLOSE_VIDEO_SESSION)
+            )
+        }.onFailure {
+            CrashLogger.record(app, "CLOSE_VIDEO_SESSION", it)
         }
     }
-    fun onHostBackground() {
-        saveCurrentPosition()
-        if (!_audioOnly.value) {
-            _controller.value?.apply {
-                pause()
-                clearMediaItems()
-            }
-        }
-    }
+
+    fun onPlayerScreenClosed() = closeVideoSession()
+
+    fun onHostBackground() = closeVideoSession()
     fun clearMessage() { _message.value = null }
     override fun onCleared() {
         pollJob?.cancel(); buildJob?.cancel()

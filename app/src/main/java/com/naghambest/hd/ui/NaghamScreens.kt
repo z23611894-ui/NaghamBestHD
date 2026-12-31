@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -185,7 +186,7 @@ fun NaghamTheme(content: @Composable () -> Unit) {
     }
     val density = LocalDensity.current
     CompositionLocalProvider(
-        LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale = 1f)
+        LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale = density.fontScale)
     ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
@@ -213,6 +214,10 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     }
     val libraryListState = rememberLazyListState()
     val favoritesListState = rememberLazyListState()
+    var libraryNavHeightPx by remember { mutableIntStateOf(0) }
+    val libraryNavHeight = with(LocalDensity.current) {
+        libraryNavHeightPx.toDp()
+    }
     var search by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable {
         mutableStateOf(SortMode.fromKey(context.getSharedPreferences("nagham_preferences", 0).getInt("sort_mode", 0)))
@@ -340,6 +345,15 @@ fun NaghamApp(viewModel: NaghamViewModel) {
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(Modifier.fillMaxSize().background(Obsidian)) {
+            Box(
+                Modifier.fillMaxSize().padding(
+                    bottom = if (
+                        page == AppPage.LIBRARY ||
+                        page == AppPage.FAVORITES ||
+                        page == AppPage.SUMMARIES
+                    ) libraryNavHeight else 0.dp
+                )
+            ) {
             when (page) {
                 AppPage.LIBRARY, AppPage.FAVORITES -> LibraryScreen(
                     listState = if (page == AppPage.FAVORITES) favoritesListState else libraryListState,
@@ -457,6 +471,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
             }
 
+            }
             if (page == AppPage.LIBRARY ||
                 page == AppPage.FAVORITES ||
                 page == AppPage.SUMMARIES
@@ -464,7 +479,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 LibraryBottomNavigation(
                     currentPage = page,
                     showFavorites = page == AppPage.FAVORITES,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { libraryNavHeightPx = it.height },
                     onLibrary = {
                         showFavorites = false
                         page = AppPage.LIBRARY

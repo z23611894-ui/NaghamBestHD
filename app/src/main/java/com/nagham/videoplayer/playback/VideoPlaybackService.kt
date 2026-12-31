@@ -157,6 +157,15 @@ class VideoPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CLOSE_VIDEO_SESSION) {
+            persistPosition(true)
+            player.pause()
+            player.clearMediaItems()
+            stopForeground(true)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
         try {
             when (intent?.action) {
                 ACTION_SET_SKIP -> {
@@ -283,6 +292,7 @@ class VideoPlaybackService : MediaSessionService() {
         const val KEY_AUDIO_ONLY = "audio_only"
         const val KEY_REPEAT = "repeat"
         const val KEY_SLEEP_END = "sleep_end_at"
+        const val ACTION_CLOSE_VIDEO_SESSION = "com.nagham.videoplayer.CLOSE_VIDEO_SESSION"
         const val ACTION_SET_SKIP = "com.nagham.videoplayer.SET_SKIP"
         const val ACTION_SET_VOLUME = "com.nagham.videoplayer.SET_VOLUME"
         const val ACTION_SET_AUDIO_ONLY = "com.nagham.videoplayer.SET_AUDIO_ONLY"
