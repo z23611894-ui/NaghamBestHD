@@ -52,6 +52,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -779,11 +785,45 @@ private fun VideoSettingsSheet(viewModel: VideoViewModel, onClose: () -> Unit, o
     var skipText by remember(skip) { mutableStateOf(skip.toString()) }
     var sleepText by remember { mutableStateOf("30") }
 
+    val settingsScrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val elasticLimitPx = with(density) { 38.dp.toPx() }
+    var elasticOffset by remember { mutableFloatStateOf(0f) }
+    val elasticConnection = remember(elasticLimitPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.y != 0f) {
+                    elasticOffset = (elasticOffset + available.y * 0.34f)
+                        .coerceIn(-elasticLimitPx, elasticLimitPx)
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(settingsScrollState.isScrollInProgress) {
+        if (!settingsScrollState.isScrollInProgress && elasticOffset != 0f) {
+            val start = elasticOffset
+            repeat(8) { frame ->
+                elasticOffset = start * (1f - (frame + 1) / 8f)
+                delay(16L)
+            }
+            elasticOffset = 0f
+        }
+    }
+
     ModalBottomSheet(onDismissRequest = onClose, containerColor = CardBg, contentColor = SoftText,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Accent) }) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).padding(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 720.dp)
+                .nestedScroll(elasticConnection)
+                .graphicsLayer { translationY = elasticOffset }
+                .verticalScroll(settingsScrollState)
+                .padding(horizontal = 16.dp).padding(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Text("إعدادات الفيديو", color = Accent, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             var speedDraft by remember(speed) { mutableFloatStateOf(speed) }
             SettingGroup("سرعة التشغيل", Icons.Default.Speed) {

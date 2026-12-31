@@ -563,6 +563,11 @@ private fun AudioPlaylistSheet(
 ) {
     var renameTrack by remember { mutableStateOf<AudioTrackEntity?>(null) }
     var renameValue by remember { mutableStateOf("") }
+    val playlistState = rememberLazyListState()
+    LaunchedEffect(tracks, currentUri) {
+        val currentIndex = tracks.indexOfFirst { it.uri == currentUri }
+        if (currentIndex >= 0) playlistState.scrollToItem(currentIndex)
+    }
     val context = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -582,6 +587,7 @@ private fun AudioPlaylistSheet(
                 Text("لا توجد ملفات صوتية في المكتبة.", color = TextMuted, modifier = Modifier.padding(vertical = 24.dp))
             } else {
                 LazyColumn(
+                    state = playlistState,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
                     contentPadding = PaddingValues(bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1736,7 +1742,22 @@ private fun PlayerScreen(
             }
             Spacer(Modifier.height(14.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceDark).padding(vertical = 7.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceDark)
+                    .pointerInput(current?.uri, tracks) {
+                        var upwardDistance = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { upwardDistance = 0f },
+                            onVerticalDrag = { change, amount ->
+                                change.consume()
+                                upwardDistance += amount
+                            },
+                            onDragEnd = {
+                                if (upwardDistance < -55.dp.toPx()) onPlaylist()
+                            },
+                            onDragCancel = { upwardDistance = 0f }
+                        )
+                    }
+                    .padding(vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
