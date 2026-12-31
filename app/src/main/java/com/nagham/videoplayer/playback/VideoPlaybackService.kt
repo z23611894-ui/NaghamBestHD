@@ -158,11 +158,25 @@ class VideoPlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CLOSE_VIDEO_SESSION) {
-            persistPosition(true)
-            player.pause()
-            player.clearMediaItems()
-            stopForeground(true)
-            stopSelf(startId)
+            val saveJob = persistPosition(true)
+
+            if (saveJob == null) {
+                player.pause()
+                player.clearMediaItems()
+                stopForeground(true)
+                stopSelf(startId)
+            } else {
+                saveJob.invokeOnCompletion {
+                    handler.post {
+                        if (!destroyStarted) {
+                            player.pause()
+                            player.clearMediaItems()
+                            stopForeground(true)
+                            stopSelf(startId)
+                        }
+                    }
+                }
+            }
             return START_NOT_STICKY
         }
 
