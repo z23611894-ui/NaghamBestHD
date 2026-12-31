@@ -1658,7 +1658,7 @@ private fun PlayerScreen(
         mutableFloatStateOf(coverPrefs.getFloat("cover_pan_y", 0f).coerceIn(-1f, 1f))
     }
     var coverCrop by rememberSaveable {
-        mutableStateOf(coverPrefs.getBoolean("cover_crop", false))
+        mutableStateOf(coverPrefs.getBoolean("cover_crop", true))
     }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
@@ -1718,18 +1718,32 @@ private fun PlayerScreen(
                 contentAlignment = Alignment.Center
             ) {
                 val artworkBitmap = bitmap
+                val coverScale = if (coverCrop) {
+                    androidx.compose.ui.layout.ContentScale.Crop
+                } else {
+                    androidx.compose.ui.layout.ContentScale.Fit
+                }
+                val coverModifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = coverZoom
+                        scaleY = coverZoom
+                        translationX = coverPanX * size.width * 0.25f
+                        translationY = coverPanY * size.height * 0.25f
+                    }
                 if (artworkBitmap != null) {
                     androidx.compose.foundation.Image(
-                        artworkBitmap, "غلاف المقطع",
-                        Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                        bitmap = artworkBitmap,
+                        contentDescription = "غلاف المقطع",
+                        modifier = coverModifier,
+                        contentScale = coverScale
                     )
                 } else {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
-                        contentDescription = "غلاف موسيقي",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.nagham_mv),
+                        contentDescription = "غلاف افتراضي",
+                        modifier = coverModifier,
+                        contentScale = coverScale
                     )
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
