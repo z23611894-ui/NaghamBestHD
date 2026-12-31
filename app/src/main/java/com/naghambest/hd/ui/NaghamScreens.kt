@@ -204,6 +204,12 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val openPlayerRequest by viewModel.openPlayerRequest.collectAsState()
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var displayWidthScale by rememberSaveable {
+        mutableFloatStateOf(
+            context.getSharedPreferences("nagham_preferences", 0)
+                .getFloat("display_width_scale", 1.0f).coerceIn(0.70f, 1.30f)
+        )
+    }
     var playlistOpen by rememberSaveable { mutableStateOf(false) }
     var showFavorites by rememberSaveable { mutableStateOf(false) }
     var playerReturnPage by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
@@ -542,7 +548,13 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onClose = { settingsOpen = false },
                     onOpenTrash = { settingsOpen = false; page = AppPage.TRASH },
                     onOpenColorPreview = { settingsOpen = false; page = AppPage.COLOR_PREVIEW },
-                    onOpenErrorReports = { settingsOpen = false; page = AppPage.ERROR_REPORTS }
+                    onOpenErrorReports = { settingsOpen = false; page = AppPage.ERROR_REPORTS },
+                    displayWidthScale = displayWidthScale,
+                    onDisplayWidthScaleChange = {
+                        displayWidthScale = it.coerceIn(0.70f, 1.30f)
+                        context.getSharedPreferences("nagham_preferences", 0)
+                            .edit().putFloat("display_width_scale", displayWidthScale).apply()
+                    }
                 )
             }
         }
@@ -1630,7 +1642,35 @@ private fun PlayerScreen(
     }
     var showTimeDrawer by rememberSaveable { mutableStateOf(false) }
     var showCoverDialog by rememberSaveable { mutableStateOf(false) }
+    val coverPrefs = remember {
+        context.getSharedPreferences("nagham_preferences", 0)
+    }
+    var coverHeight by rememberSaveable {
+        mutableFloatStateOf(coverPrefs.getFloat("cover_height", 230f).coerceIn(160f, 380f))
+    }
+    var coverZoom by rememberSaveable {
+        mutableFloatStateOf(coverPrefs.getFloat("cover_zoom", 1f).coerceIn(1f, 3f))
+    }
+    var coverPanX by rememberSaveable {
+        mutableFloatStateOf(coverPrefs.getFloat("cover_pan_x", 0f).coerceIn(-1f, 1f))
+    }
+    var coverPanY by rememberSaveable {
+        mutableFloatStateOf(coverPrefs.getFloat("cover_pan_y", 0f).coerceIn(-1f, 1f))
+    }
+    var coverCrop by rememberSaveable {
+        mutableStateOf(coverPrefs.getBoolean("cover_crop", false))
+    }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(coverHeight, coverZoom, coverPanX, coverPanY, coverCrop) {
+        coverPrefs.edit()
+            .putFloat("cover_height", coverHeight)
+            .putFloat("cover_zoom", coverZoom)
+            .putFloat("cover_pan_x", coverPanX)
+            .putFloat("cover_pan_y", coverPanY)
+            .putBoolean("cover_crop", coverCrop)
+            .apply()
+    }
     var sliderDragging by remember { mutableStateOf(false) }
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
     LaunchedEffect(position, sliderDragging) {
@@ -1654,12 +1694,13 @@ private fun PlayerScreen(
             IconButton(onClick = onSettings, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Settings, "الإعدادات", tint = TextMain) }
         }
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 15.dp),
+            Modifier.fillMaxSize().padding(horizontal = 15.dp)
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(10.dp))
             Box(
-                Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(25.dp))
+                Modifier.fillMaxWidth().height(coverHeight.dp).clip(RoundedCornerShape(25.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF101725), Color(0xFF080B12), Color(0xFF1A2030))))
                     .border(1.2.dp, RoyalGold, RoundedCornerShape(25.dp))
                     .clickable { showCoverDialog = true }
@@ -1812,10 +1853,88 @@ private fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showCoverDialog = false },
             containerColor = SurfaceDark,
-            title = { Text("صورة واجهة المشغل", color = Champagne) },
-            text = { Text("اختر صورة من الاستديو ليتم نسخها وحفظها محلياً داخل التطبيق، أو أزل الصورة للعودة إلى الأيقونة الافتراضية.", color = TextMuted, fontSize = 13.sp) },
-            confirmButton = { TextButton(onClick = { showCoverDialog = false; onArtwork() }) { Text("استيراد صورة من الاستديو", color = Champagne) } },
-            dismissButton = { TextButton(onClick = { viewModel.clearArtwork(); showCoverDialog = false }) { Text("إزالة الصورة", color = Danger) } }
+            title = { Text("محرر الغلاف الموسيقي", color = Champagne) },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 470.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("ارتفاع الغلاف: ${coverHeight.roundToInt()} dp", color = TextMain, fontSize = 12.sp)
+                    Slider(
+                        value = coverHeight,
+                        onValueChange = { coverHeight = it },
+                        valueRange = 160f..380f,
+                        steps = 21
+                    )
+
+                    Text("تكبير الصورة: ${coverZoom.format(2)}x", color = TextMain, fontSize = 12.sp)
+                    Slider(
+                        value = coverZoom,
+                        onValueChange = { coverZoom = it },
+                        valueRange = 1f..3f,
+                        steps = 19
+                    )
+
+                    Text("تحريك الصورة أفقياً", color = TextMain, fontSize = 12.sp)
+                    Slider(
+                        value = coverPanX,
+                        onValueChange = { coverPanX = it },
+                        valueRange = -1f..1f,
+                        steps = 19
+                    )
+
+                    Text("تحريك الصورة عمودياً", color = TextMain, fontSize = 12.sp)
+                    Slider(
+                        value = coverPanY,
+                        onValueChange = { coverPanY = it },
+                        valueRange = -1f..1f,
+                        steps = 19
+                    )
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { coverCrop = false },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (!coverCrop) "✓ احتواء" else "احتواء") }
+
+                        OutlinedButton(
+                            onClick = { coverCrop = true },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (coverCrop) "✓ ملء وقص" else "ملء وقص") }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            coverHeight = 230f
+                            coverZoom = 1f
+                            coverPanX = 0f
+                            coverPanY = 0f
+                            coverCrop = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("إعادة ضبط أبعاد الغلاف") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCoverDialog = false; onArtwork() }) {
+                    Text("اختيار صورة جديدة", color = Champagne)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        viewModel.clearArtwork()
+                        showCoverDialog = false
+                    }) { Text("إزالة الصورة", color = Danger) }
+                    TextButton(onClick = { showCoverDialog = false }) {
+                        Text("إغلاق", color = TextMuted)
+                    }
+                }
+            }
         )
     }
 }
@@ -1959,7 +2078,9 @@ private fun SettingsSheet(
     onClose: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenColorPreview: () -> Unit,
-    onOpenErrorReports: () -> Unit
+    onOpenErrorReports: () -> Unit,
+    displayWidthScale: Float,
+    onDisplayWidthScaleChange: (Float) -> Unit
 ) {
     val pitch by viewModel.pitchLevel.collectAsState()
     val speed by viewModel.speed.collectAsState()
@@ -2023,6 +2144,38 @@ private fun SettingsSheet(
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         Text("الإعدادات", color = Champagne, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.align(Alignment.CenterHorizontally))
+
+        SettingsSection("نسبة عرض واجهة التطبيق", Icons.Default.AspectRatio) {
+            Text(
+                "تحكم في عرض الواجهة وعناصرها دون تغيير ملفات الهاتف أو ملفات الوسائط.",
+                color = TextMuted, fontSize = 11.sp
+            )
+            Text(
+                "${(displayWidthScale * 100).roundToInt()}%",
+                color = Champagne, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+            Slider(
+                value = displayWidthScale,
+                onValueChange = onDisplayWidthScaleChange,
+                valueRange = 0.70f..1.30f,
+                steps = 11
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("70%", color = TextMuted, fontSize = 10.sp)
+                Text("100%", color = TextMuted, fontSize = 10.sp)
+                Text("130%", color = TextMuted, fontSize = 10.sp)
+            }
+            OutlinedButton(
+                onClick = { onDisplayWidthScaleChange(1.0f) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("إعادة العرض إلى الوضع الطبيعي")
+            }
+        }
 
         SettingsSection("المقطع الصوتي الحالي", Icons.Default.MusicNote) {
             Text(current?.title ?: "لا يوجد مقطع قيد الاختيار", color = TextMain, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
