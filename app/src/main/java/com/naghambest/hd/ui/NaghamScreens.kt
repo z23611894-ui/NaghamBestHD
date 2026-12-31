@@ -293,6 +293,27 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     val summaryTracks = remember(libraryTracks) {
         libraryTracks.filter { it.durationMs >= 3_600_000L }
     }
+
+    // Update the summary resume target after every player transition,
+    // but only while playback belongs to the summaries queue.
+    LaunchedEffect(page, playerReturnPage, current?.uri, summaryTracks) {
+        if (
+            page == AppPage.PLAYER &&
+            playerReturnPage == AppPage.SUMMARIES
+        ) {
+            val activeSummaryUri = current?.uri
+            if (
+                activeSummaryUri != null &&
+                summaryTracks.any { it.uri == activeSummaryUri }
+            ) {
+                lastSummaryTrackUri = activeSummaryUri
+                context.getSharedPreferences("nagham_preferences", 0)
+                    .edit()
+                    .putString("last_summary_track_uri", activeSummaryUri)
+                    .apply()
+            }
+        }
+    }
     val summaryResumeTrack = remember(summaryTracks, lastSummaryTrackUri, current, lastSavedTrack) {
         summaryTracks.firstOrNull { it.uri == lastSummaryTrackUri }
             ?: current?.takeIf { track -> summaryTracks.any { it.uri == track.uri } }
@@ -1725,7 +1746,7 @@ private fun PlayerScreen(
                 }
                 val coverModifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
+                    .androidx.compose.ui.graphics.graphicsLayer {
                         scaleX = coverZoom
                         scaleY = coverZoom
                         translationX = coverPanX * size.width * 0.25f
@@ -1740,7 +1761,7 @@ private fun PlayerScreen(
                     )
                 } else {
                     androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.nagham_music_cover),
+                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.nagham_mv),
                         contentDescription = "غلاف افتراضي",
                         modifier = coverModifier,
                         contentScale = coverScale
@@ -2117,30 +2138,55 @@ private fun SettingsSheet(
     var sortExpanded by remember { mutableStateOf(false) }
     val settingsScrollState = rememberScrollState()
     val density = LocalDensity.current
-    val elasticLimitPx = with(density) { 38.dp.toPx() }
-    var elasticOffset by remember { mutableFloatStateOf(0f) }
-    val elasticConnection = remember(elasticLimitPx) {
+    val scope = rememberCoroutineScope()
+    val elasticLimitPx = with(density) { 30.dp.toPx() }
+
+    // Spring overscroll: bounded displacement, then a natural return to zero.
+    val elasticOffset = remember {
+        androidx.compose.animation.core.Animatable(0f)
+    }
+
+    val elasticConnection = remember(elasticLimitPx, settingsScrollState) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (available.y != 0f) {
-                    elasticOffset = (elasticOffset + available.y * 0.34f).coerceIn(-elasticLimitPx, elasticLimitPx)
+                val atTop = settingsScrollState.value == 0
+                val atBottom =
+                    settingsScrollState.value >= settingsScrollState.maxValue
+
+                val pullingPastEdge =
+                    (available.y > 0f && atTop) ||
+                    (available.y < 0f && atBottom)
+
+                if (pullingPastEdge) {
+                    val target = (
+                        elasticOffset.value + available.y * 0.22f
+                    ).coerceIn(-elasticLimitPx, elasticLimitPx)
+
+                    scope.launch {
+                        elasticOffset.snapTo(target)
+                    }
                 }
+
                 return Offset.Zero
             }
-        }
-    }
-    LaunchedEffect(settingsScrollState.isScrollInProgress) {
-        if (!settingsScrollState.isScrollInProgress && elasticOffset != 0f) {
-            val start = elasticOffset
-            repeat(8) { frame ->
-                elasticOffset = start * (1f - (frame + 1) / 8f)
-                delay(16L)
+
+            override suspend fun onPostFling(
+                consumed: androidx.compose.ui.unit.Velocity,
+                available: androidx.compose.ui.unit.Velocity
+            ): androidx.compose.ui.unit.Velocity {
+                elasticOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.62f,
+                        stiffness = 420f
+                    )
+                )
+                return androidx.compose.ui.unit.Velocity.Zero
             }
-            elasticOffset = 0f
         }
     }
 
@@ -2153,7 +2199,7 @@ private fun SettingsSheet(
 
     Column(
         Modifier.fillMaxWidth().fillMaxHeight(0.94f).nestedScroll(elasticConnection)
-            .graphicsLayer { translationY = elasticOffset }.verticalScroll(settingsScrollState)
+            .graphicsLayer { translationY = elasticOffset.value }.verticalScroll(settingsScrollState)
             .padding(horizontal = 16.dp).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -2760,8 +2806,18 @@ private fun BottomNavItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+
     Column(
-        modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp),
+        modifier.fillMaxWidth()
+            .clickable {
+                com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(
+                    context,
+                    "ضغط أيقونة التنقل: $label"
+                )
+                onClick()
+            }
+            .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
