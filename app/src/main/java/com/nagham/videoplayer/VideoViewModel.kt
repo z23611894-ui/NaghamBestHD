@@ -420,11 +420,21 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun onPlayerScreenClosed() {
         saveCurrentPosition()
-        if (!_audioOnly.value) _controller.value?.pause()
+        if (!_audioOnly.value) {
+            _controller.value?.apply {
+                pause()
+                clearMediaItems()
+            }
+        }
     }
     fun onHostBackground() {
         saveCurrentPosition()
-        if (!_audioOnly.value) _controller.value?.pause()
+        if (!_audioOnly.value) {
+            _controller.value?.apply {
+                pause()
+                clearMediaItems()
+            }
+        }
     }
     fun clearMessage() { _message.value = null }
     override fun onCleared() {

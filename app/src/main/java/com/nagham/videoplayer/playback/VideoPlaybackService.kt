@@ -2,6 +2,7 @@ package com.nagham.videoplayer.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.view.KeyEvent
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
@@ -66,6 +67,7 @@ class VideoPlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(skipMs)
             .build()
             .apply { setWakeMode(C.WAKE_MODE_LOCAL) }
+        player.setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
         player.setAudioAttributes(AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -107,7 +109,46 @@ class VideoPlaybackService : MediaSessionService() {
             Intent(this, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player)
-            .setId("nagham_video_session").setSessionActivity(pending).build()
+            .setId("nagham_video_session")
+            .setSessionActivity(pending)
+            .setCallback(object : MediaSession.Callback {
+                override fun onMediaButtonEvent(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    intent: Intent
+                ): Boolean {
+                    val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                        ?: return false
+                    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_HEADSETHOOK,
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            if (player.isPlaying) player.pause()
+                            else if (player.mediaItemCount > 0) player.play()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                            if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                            if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+                            else if (player.currentMediaItem != null) player.seekTo(0L)
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                            if (player.mediaItemCount > 0) player.play()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            player.pause()
+                            return true
+                        }
+                    }
+                    return false
+                }
+            })
+            .build()
         handler.post(persistTask)
         sleepEndAt = prefs.getLong(KEY_SLEEP_END, 0L)
         if (sleepEndAt > System.currentTimeMillis()) handler.post(sleepTask)
@@ -197,7 +238,10 @@ class VideoPlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         persistPosition(true)
-        if (!getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_AUDIO_ONLY, false)) player.pause()
+        if (!getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_AUDIO_ONLY, false)) {
+            player.pause()
+            player.clearMediaItems()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
