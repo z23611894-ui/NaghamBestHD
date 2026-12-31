@@ -1141,7 +1141,7 @@ private fun AudioArtwork(
             bitmap = bitmap!!,
             contentDescription = "غلاف ${track.title}",
             modifier = modifier,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             alignment = Alignment.TopCenter
         )
     } else {
@@ -1681,14 +1681,14 @@ private fun PlayerScreen(
                     androidx.compose.foundation.Image(
                         artworkBitmap, "غلاف المقطع",
                         Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                 } else {
                     androidx.compose.foundation.Image(
                         painter = painterResource(id = com.naghambest.hd.R.drawable.nagham_music_cover),
                         contentDescription = "غلاف موسيقي",
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                 }
                 Box(Modifier.align(Alignment.TopEnd).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).padding(8.dp)) {
@@ -2017,7 +2017,7 @@ private fun SettingsSheet(
     }
 
     Column(
-        Modifier.fillMaxWidth().heightIn(max = 720.dp).nestedScroll(elasticConnection)
+        Modifier.fillMaxWidth().fillMaxHeight(0.94f).nestedScroll(elasticConnection)
             .graphicsLayer { translationY = elasticOffset }.verticalScroll(settingsScrollState)
             .padding(horizontal = 16.dp).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
