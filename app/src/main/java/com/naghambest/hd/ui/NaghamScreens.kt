@@ -183,7 +183,12 @@ fun NaghamTheme(content: @Composable () -> Unit) {
             surface = SurfaceDark, onSurface = TextMain, error = Danger
         )
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale = 1f)
+    ) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 
 @Composable

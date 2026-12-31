@@ -52,8 +52,16 @@ class VideoPlayerActivity : ComponentActivity() {
                 )
             }
             MaterialTheme(colorScheme = scheme) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    VideoApp(viewModel)
+                val appDensity = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalDensity provides androidx.compose.ui.unit.Density(
+                        appDensity.density,
+                        fontScale = 1f
+                    )
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        VideoApp(viewModel)
+                    }
                 }
             }
         }
