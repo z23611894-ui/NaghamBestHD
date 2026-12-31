@@ -130,7 +130,7 @@ object VideoGrouping {
                 .substringAfterLast('/')
                 .ifBlank { "مقاطع أخرى" }
 
-            result.add(makeFolder("folder:$path", title, files))
+            result.add(makeFolder("folder:$path", title, files.map { it.item }))
         }
 
         return result.sortedWith(
