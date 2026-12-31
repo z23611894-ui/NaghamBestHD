@@ -1232,7 +1232,7 @@ private fun AudioArtwork(
     trackUri: String,
     trackTitle: String,
     modifier: Modifier = Modifier,
-    allowLoad: Boolean = true
+    allowLoad: State<Boolean>
 ) {
     val context = LocalContext.current
     var bitmap by remember(trackUri) {
