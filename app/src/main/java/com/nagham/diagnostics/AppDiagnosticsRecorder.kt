@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
 object AppDiagnosticsRecorder {
     private const val LOG_FILE_NAME = "diagnostics_log.txt"
     private const val POLL_MS = 90L
-    private const val LOG_RATE_LIMIT_MS = 1_200L
+    private const val LOG_RATE_LIMIT_MS = 650L
     private const val MAX_LOG_BYTES = 1_048_576L
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -98,33 +98,70 @@ object AppDiagnosticsRecorder {
             val previous = lastJankLogAtMs.get()
             if (now - previous < LOG_RATE_LIMIT_MS || !lastJankLogAtMs.compareAndSet(previous, now)) return@scheduleAtFixedRate
 
-            // Read the target thread while it is still stalled. Repeated samples help distinguish stable app frames.
-            val samples = ArrayList<Array<StackTraceElement>>(3)
-            repeat(3) { index ->
+            // Capture several live stacks while the main thread is stalled.
+            val samples = ArrayList<Array<StackTraceElement>>(5)
+            repeat(5) { index ->
                 samples.add(mainThread.stackTrace)
-                if (index < 2) try { Thread.sleep(25L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                if (index < 4) {
+                    try {
+                        Thread.sleep(35L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
             }
-            val sampledStack = samples.firstOrNull() ?: emptyArray()
+
             val appFrames = samples.flatMap { it.asList() }.filter {
                 (it.className.startsWith("com.naghambest.hd") || it.className.startsWith("com.nagham.")) &&
                     !it.className.startsWith("com.nagham.diagnostics.AppDiagnosticsRecorder")
-            }.distinct().take(30)
-            val topFrame = appFrames.firstOrNull()?.let {
+            }
+
+            val frameCounts = appFrames.groupingBy {
                 "${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})"
+            }.eachCount()
+
+            val rankedFrames = frameCounts.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }
+                    .thenBy { it.key })
+                .take(35)
+
+            val topFrame = rankedFrames.firstOrNull()?.let {
+                "${it.key} [تكرر في ${it.value}/5 عينات]"
             } ?: "لم تظهر دالة من كود التطبيق في عينات Stack Trace"
+
             val actionAge = if (lastUserActionAtMs > 0L) now - lastUserActionAtMs else -1L
-            val actionText = if (actionAge >= 0L) "$lastUserAction (قبل ${actionAge}ms)" else lastUserAction
-            val stackText = sampledStack
-                .filterNot { it.className == "android.os.MessageQueue" && it.methodName == "nativePollOnce" }
-                .take(70)
-                .joinToString("\n") { "  at ${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})" }
+            val actionText = if (actionAge >= 0L) {
+                "$lastUserAction (قبل ${actionAge}ms)"
+            } else {
+                lastUserAction
+            }
+
+            val sampleDetails = samples.mapIndexed { index, stack ->
+                val frames = stack
+                    .filterNot {
+                        it.className == "android.os.MessageQueue" &&
+                            it.methodName == "nativePollOnce"
+                    }
+                    .take(70)
+                    .joinToString("\n") {
+                        "  at ${it.className}.${it.methodName}(${it.fileName ?: "Unknown"}:${it.lineNumber})"
+                    }
+
+                "العينة ${index + 1}/5:\n" +
+                    frames.ifBlank { "  لا توجد إطارات متاحة." }
+            }.joinToString("\n\n")
+
             val detail = buildString {
                 append("تأخر الخيط الرئيسي: ${stalledFor}ms\n")
                 append("آخر تفاعل للمستخدم: $actionText\n")
-                append("أعلى إطار مرصود من كود التطبيق: $topFrame\n")
-                append("عينة Stack Trace حية (حتى 70 إطاراً):\n")
-                append(stackText.ifBlank { "  لا توجد إطارات تطبيق؛ قد يكون الانتظار داخل Android أو Media3 أو طبقة أصلية." })
-                append("\nتنبيه: الإطار المرصود دليل على ما كان يعمل وقت العينة، وليس إثباتاً منفرداً للسبب الجذري إذا كان الانتظار داخل نظام خارجي.")
+                append("أكثر إطار تطبيق تكراراً: $topFrame\n")
+                append("الإطارات المرتبة حسب تكرار ظهورها:\n")
+                rankedFrames.forEach {
+                    append("  ${it.key} — ${it.value}/5 عينات\n")
+                }
+                append("\nعينات Stack Trace الحية:\n")
+                append(sampleDetails)
+                append("\n\nتنبيه: تكرار الإطار يزيد قوة الدليل على موضع الانشغال، لكنه لا يثبت وحده السبب الجذري إذا كان الانتظار داخل Android أو Media3 أو طبقة أصلية.")
             }
             appContext?.let { recordEvent(it, "MAIN_THREAD_JANK", detail) }
         }, POLL_MS, POLL_MS, TimeUnit.MILLISECONDS)
