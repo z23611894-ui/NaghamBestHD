@@ -831,30 +831,40 @@ private fun LibraryScreen(
                         ) { item ->
                             val rowNumber = displayNumbers[item.uri]
 
+                            val latestItem by rememberUpdatedState(item)
+
                             val rowClick = remember(
-                                item, rowNumber, onTrackClick, context
+                                item.uri, rowNumber, item.title,
+                                item.trackNumber, onTrackClick, context
                             ) {
                                 {
+                                    val selected = latestItem
                                     com.nagham.diagnostics.AppDiagnosticsRecorder.recordUserAction(
                                         context,
-                                        "اختيار ملف صوتي رقم ${rowNumber ?: item.trackNumber}: ${item.title}"
+                                        "اختيار ملف صوتي رقم ${rowNumber ?: selected.trackNumber}: ${selected.title}"
                                     )
-                                    onTrackClick(item)
+                                    onTrackClick(selected)
                                 }
                             }
 
-                            val rowDelete = remember(item, onDelete) {
-                                { onDelete(item) }
+                            val rowDelete = remember(item.uri, onDelete) {
+                                { onDelete(latestItem) }
                             }
-                            val rowFavorite = remember(item, onFavorite) {
-                                { onFavorite(item) }
+                            val rowFavorite = remember(item.uri, onFavorite) {
+                                { onFavorite(latestItem) }
                             }
                             val rowRename: (String) -> Unit = remember(item.uri, onRename) {
                                 { name -> onRename(item.uri, name) }
                             }
 
                             AudioRow(
-                                track = item,
+                                trackUri = item.uri,
+                                trackTitle = item.title,
+                                durationMs = item.durationMs,
+                                sizeBytes = item.sizeBytes,
+                                lastPositionMs = item.lastPositionMs,
+                                isFavorite = item.isFavorite,
+                                trackNumber = item.trackNumber,
                                 isCurrent = item.uri == current?.uri,
                                 allowArtworkLoad = allowArtworkLoad,
                                 displayNumber = rowNumber,
@@ -1023,21 +1033,28 @@ private fun SummaryScreen(
                         key = { item -> item.uri },
                         contentType = { "audio-row" }
                     ) { item ->
-                        val rowClick = remember(item, onTrackClick) {
-                            { onTrackClick(item) }
+                        val latestItem by rememberUpdatedState(item)
+                        val rowClick = remember(item.uri, onTrackClick) {
+                            { onTrackClick(latestItem) }
                         }
-                        val rowDelete = remember(item, onDelete) {
-                            { onDelete(item) }
+                        val rowDelete = remember(item.uri, onDelete) {
+                            { onDelete(latestItem) }
                         }
-                        val rowFavorite = remember(item, onFavorite) {
-                            { onFavorite(item) }
+                        val rowFavorite = remember(item.uri, onFavorite) {
+                            { onFavorite(latestItem) }
                         }
                         val rowRename: (String) -> Unit = remember(item.uri, onRename) {
                             { name -> onRename(item.uri, name) }
                         }
 
                         AudioRow(
-                            track = item,
+                            trackUri = item.uri,
+                            trackTitle = item.title,
+                            durationMs = item.durationMs,
+                            sizeBytes = item.sizeBytes,
+                            lastPositionMs = item.lastPositionMs,
+                            isFavorite = item.isFavorite,
+                            trackNumber = item.trackNumber,
                             isCurrent = item.uri == current?.uri,
                             allowArtworkLoad = allowArtworkLoad,
                             onClick = rowClick,
@@ -1192,17 +1209,17 @@ private fun QuickAction(
 }
 
 @Composable
-private fun rememberArtworkLoadingAllowed(listState: LazyListState): Boolean {
-    var allowed by remember(listState) { mutableStateOf(false) }
+private fun rememberArtworkLoadingAllowed(listState: LazyListState): State<Boolean> {
+    val allowed = remember(listState) { mutableStateOf(false) }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
             .distinctUntilChanged()
             .collectLatest { scrolling ->
                 if (scrolling) {
-                    allowed = false
+                    allowed.value = false
                 } else {
                     delay(550L)
-                    if (!listState.isScrollInProgress) allowed = true
+                    if (!listState.isScrollInProgress) allowed.value = true
                 }
             }
     }
@@ -1219,56 +1236,72 @@ private fun AudioArtwork(
 ) {
     val context = LocalContext.current
     var bitmap by remember(trackUri) {
-        mutableStateOf(
-            audioArtworkCache.get(trackUri)
-                ?.takeUnless { it.isRecycled }
-                ?.asImageBitmap()
-        )
+        mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     }
 
-    LaunchedEffect(trackUri, allowLoad) {
-        if (bitmap == null && allowLoad && audioArtworkMisses.get(trackUri) != true) {
-            val decoded = withContext(audioArtworkDispatcher) {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, Uri.parse(trackUri))
-                    val bytes = retriever.embeddedPicture
-
-                    if (bytes != null && bytes.size <= 2_500_000) {
-                        val bounds = BitmapFactory.Options().apply {
-                            inJustDecodeBounds = true
-                        }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-
-                        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                            var sampleSize = 1
-                            val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
-
-                            while (largestSide > 256 * sampleSize && sampleSize < 32) {
-                                sampleSize *= 2
-                            }
-
-                            val options = BitmapFactory.Options().apply {
-                                inSampleSize = sampleSize
-                            }
-
-                            BitmapFactory.decodeByteArray(
-                                bytes, 0, bytes.size, options
-                            )
-                        } else null
-                    } else null
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
-                }
+    LaunchedEffect(trackUri, allowLoad.value) {
+        if (bitmap == null) {
+            val cachedBitmap = withContext(audioArtworkDispatcher) {
+                audioArtworkCache.get(trackUri)
+                    ?.takeUnless { it.isRecycled }
+                    ?.asImageBitmap()
             }
 
-            if (decoded != null && !decoded.isRecycled) {
-                audioArtworkCache.put(trackUri, decoded)
-                bitmap = decoded.asImageBitmap()
-            } else {
-                audioArtworkMisses.put(trackUri, true)
+            if (cachedBitmap != null) {
+                bitmap = cachedBitmap
+            } else if (
+                allowLoad.value &&
+                audioArtworkMisses.get(trackUri) != true
+            ) {
+                val decoded = withContext(audioArtworkDispatcher) {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, Uri.parse(trackUri))
+                        val bytes = retriever.embeddedPicture
+
+                        if (bytes != null && bytes.size <= 2_500_000) {
+                            val bounds = BitmapFactory.Options().apply {
+                                inJustDecodeBounds = true
+                            }
+                            BitmapFactory.decodeByteArray(
+                                bytes, 0, bytes.size, bounds
+                            )
+
+                            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                                var sampleSize = 1
+                                val largestSide = maxOf(
+                                    bounds.outWidth, bounds.outHeight
+                                )
+
+                                while (
+                                    largestSide > 256 * sampleSize &&
+                                    sampleSize < 32
+                                ) {
+                                    sampleSize *= 2
+                                }
+
+                                val options = BitmapFactory.Options().apply {
+                                    inSampleSize = sampleSize
+                                }
+
+                                BitmapFactory.decodeByteArray(
+                                    bytes, 0, bytes.size, options
+                                )
+                            } else null
+                        } else null
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }
+
+                if (decoded != null && !decoded.isRecycled) {
+                    audioArtworkCache.put(trackUri, decoded)
+                    bitmap = decoded.asImageBitmap()
+                } else {
+                    audioArtworkMisses.put(trackUri, true)
+                }
             }
         }
     }
@@ -1295,39 +1328,45 @@ private fun AudioArtwork(
 
 @Composable
 private fun AudioRow(
-    track: AudioTrackEntity,
+    trackUri: String,
+    trackTitle: String,
+    durationMs: Long,
+    sizeBytes: Long,
+    lastPositionMs: Long,
+    isFavorite: Boolean,
+    trackNumber: Int,
     isCurrent: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onFavorite: () -> Unit,
     onRename: (String) -> Unit,
-    allowArtworkLoad: Boolean = true,
+    allowArtworkLoad: State<Boolean>,
     displayNumber: Int? = null
 ) {
     val ctx = LocalContext.current
 
-    val numberLabel = remember(displayNumber, track.trackNumber) {
-        "ملف صوتي رقم ${displayNumber ?: track.trackNumber}"
+    val numberLabel = remember(displayNumber, trackNumber) {
+        "ملف صوتي رقم ${displayNumber ?: trackNumber}"
     }
-    val resumeLabel = remember(track.lastPositionMs) {
-        if (track.lastPositionMs > 500L) {
-            "متابعة ${formatTime(track.lastPositionMs)}"
+    val resumeLabel = remember(lastPositionMs) {
+        if (lastPositionMs > 500L) {
+            "متابعة ${formatTime(lastPositionMs)}"
         } else {
             "جديد"
         }
     }
-    val durationLabel = remember(track.durationMs) {
-        formatTime(track.durationMs)
+    val durationLabel = remember(durationMs) {
+        formatTime(durationMs)
     }
-    val sizeLabel = remember(track.sizeBytes) {
-        formatSize(track.sizeBytes)
+    val sizeLabel = remember(sizeBytes) {
+        formatSize(sizeBytes)
     }
-    val hasResume = track.lastPositionMs > 500L
+    val hasResume = lastPositionMs > 500L
 
     var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
-    var newName by remember(track.title) { mutableStateOf(track.title) }
+    var newName by remember(trackTitle) { mutableStateOf(trackTitle) }
 
     Row(
         Modifier
@@ -1368,8 +1407,8 @@ private fun AudioRow(
                 contentAlignment = Alignment.Center
             ) {
                 AudioArtwork(
-                    trackUri = track.uri,
-                    trackTitle = track.title,
+                    trackUri = trackUri,
+                    trackTitle = trackTitle,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(11.dp)),
@@ -1391,7 +1430,7 @@ private fun AudioRow(
                 )
 
                 Text(
-                    track.title,
+                    trackTitle,
                     color = if (isCurrent) Champagne else TextMain,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1404,24 +1443,18 @@ private fun AudioRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        color = if (hasResume) {
-                            Color(0xFF26324D)
-                        } else {
-                            Color(0xFF182231)
-                        },
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            resumeLabel,
-                            color = if (hasResume) Champagne else TextMuted,
-                            fontSize = 9.sp,
-                            modifier = Modifier.padding(
-                                horizontal = 6.dp,
-                                vertical = 3.dp
+                    Text(
+                        resumeLabel,
+                        color = if (hasResume) Champagne else TextMuted,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (hasResume) Color(0xFF26324D)
+                                else Color(0xFF182231)
                             )
-                        )
-                    }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
 
                     Text(durationLabel, color = TextMuted, fontSize = 9.sp)
                     Text(sizeLabel, color = TextMuted, fontSize = 9.sp)
@@ -1465,7 +1498,7 @@ private fun AudioRow(
                                     type = "audio/*"
                                     putExtra(
                                         android.content.Intent.EXTRA_STREAM,
-                                        android.net.Uri.parse(track.uri)
+                                        android.net.Uri.parse(trackUri)
                                     )
                                     addFlags(
                                         android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -1488,7 +1521,7 @@ private fun AudioRow(
                         },
                         onClick = {
                             menuOpen = false
-                            newName = track.title
+                            newName = trackTitle
                             renameOpen = true
                         }
                     )
@@ -1496,7 +1529,7 @@ private fun AudioRow(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                if (track.isFavorite) {
+                                if (isFavorite) {
                                     "إزالة من المفضلة"
                                 } else {
                                     "إضافة إلى المفضلة"
@@ -1505,7 +1538,7 @@ private fun AudioRow(
                         },
                         leadingIcon = {
                             Icon(
-                                if (track.isFavorite) {
+                                if (isFavorite) {
                                     Icons.Default.Favorite
                                 } else {
                                     Icons.Default.FavoriteBorder
@@ -2004,7 +2037,6 @@ private fun PlayerScreen(
                 Modifier.fillMaxWidth().height(coverHeight.dp).clip(RoundedCornerShape(25.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF101725), Color(0xFF080B12), Color(0xFF1A2030))))
                     .border(1.2.dp, RoyalGold, RoundedCornerShape(25.dp))
-                    .clickable { onArtwork() }
                     .pointerInput(current?.uri, tracks) {
                         var drag = 0f
                         detectHorizontalDragGestures(
@@ -2047,21 +2079,44 @@ private fun PlayerScreen(
                         contentScale = coverScale
                     )
                 }
-                Box(
+                Row(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable { showCoverDialog = true }
-                        .padding(8.dp)
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Default.PhotoCamera,
-                        "محرر الغلاف",
-                        tint = Champagne,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable(onClick = onArtwork),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.PhotoCamera,
+                            "استيراد صورة من الاستديو",
+                            tint = Champagne,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { showCoverDialog = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Settings,
+                            "إعدادات مظهر الغلاف",
+                            tint = Champagne,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(13.dp))
@@ -2248,19 +2303,16 @@ private fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showCoverDialog = false; onArtwork() }) {
-                    Text("اختيار صورة جديدة", color = Champagne)
+                TextButton(onClick = { showCoverDialog = false }) {
+                    Text("تم", color = Champagne)
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        viewModel.clearArtwork()
-                        showCoverDialog = false
-                    }) { Text("إزالة الصورة", color = Danger) }
-                    TextButton(onClick = { showCoverDialog = false }) {
-                        Text("إغلاق", color = TextMuted)
-                    }
+                TextButton(onClick = {
+                    viewModel.clearArtwork()
+                    showCoverDialog = false
+                }) {
+                    Text("إزالة الصورة", color = Danger)
                 }
             }
         )
