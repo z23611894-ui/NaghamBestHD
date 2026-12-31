@@ -1,6 +1,7 @@
 package com.nagham.videoplayer
 
 import android.app.Application
+import android.media.AudioManager
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
@@ -39,6 +40,9 @@ import java.util.concurrent.TimeUnit
 @androidx.media3.common.util.UnstableApi
 class VideoViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
+    private val audioManager = application.getSystemService(
+        android.content.Context.AUDIO_SERVICE
+    ) as AudioManager
     private val db = VideoDatabase.get(application)
     private val repository = VideoRepository(application, db.videoDao())
     private val prefs = application.getSharedPreferences(VideoPlaybackService.PREFS, 0)
@@ -330,6 +334,31 @@ class VideoViewModel(application: Application) : AndroidViewModel(application) {
         _skipSeconds.value = value.coerceIn(1, 600); prefs.edit().putInt(VideoPlaybackService.KEY_SKIP, _skipSeconds.value).apply()
         sendServiceAction(VideoPlaybackService.ACTION_SET_SKIP, VideoPlaybackService.EXTRA_VALUE, _skipSeconds.value)
     }
+    // قراءة مستوى صوت الهاتف الفعلي، وليس مستوى Media3 الداخلي.
+    fun getDeviceMusicVolume(): Int =
+        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+    fun getDeviceMusicVolumeMax(): Int =
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    // ضبط صوت الهاتف وإرجاع القيمة التي طبقها Android فعلياً.
+    fun setDeviceMusicVolume(level: Int): Int {
+        val max = getDeviceMusicVolumeMax()
+        val target = level.coerceIn(0, max)
+
+        runCatching {
+            audioManager.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                target,
+                0
+            )
+        }.onFailure {
+            CrashLogger.record(app, "DEVICE_VOLUME_GESTURE", it)
+        }
+
+        return getDeviceMusicVolume()
+    }
+
     fun setVolume(value: Float) {
         _volume.value = value.coerceIn(0f, 1f); prefs.edit().putFloat(VideoPlaybackService.KEY_VOLUME, _volume.value).apply()
         _controller.value?.volume = _volume.value

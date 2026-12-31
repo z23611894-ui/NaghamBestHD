@@ -1123,9 +1123,7 @@ private fun VideoPlayerScreen(
     var gestureActive by remember { mutableStateOf(false) }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
     val speed by viewModel.speed.collectAsState()
-    val volume by viewModel.volume.collectAsState()
     val latestSpeed = rememberUpdatedState(speed)
-    val latestVolume = rememberUpdatedState(volume)
     LaunchedEffect(position, seekInProgress) { if (!seekInProgress) slider = position.toFloat() }
     LaunchedEffect(controlsVisible, locked, controlsInteraction, controlsTimeoutSeconds) {
         if (controlsVisible && !locked) {
@@ -1186,7 +1184,7 @@ private fun VideoPlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(gestureInfo!!, color = SoftText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color(0xFF453B5C))) {
-                    Box(Modifier.fillMaxWidth(gestureProgress.coerceIn(0.02f, 1f)).fillMaxHeight()
+                    Box(Modifier.fillMaxWidth(gestureProgress.coerceIn(0f, 1f)).fillMaxHeight()
                         .clip(CircleShape).background(Brush.horizontalGradient(listOf(Accent, AccentPink))))
                 }
             }
@@ -1225,7 +1223,9 @@ private fun VideoPlayerScreen(
             .pointerInput(locked, activity) {
                 if (!locked) {
                     var mode = "none"
-                    var activeVolume = latestVolume.value
+                    var initialVolumeLevel = 0
+                    var maxVolumeLevel = 1
+                    var totalVolumeDrag = 0f
                     var brightness = activity?.window?.attributes?.screenBrightness
                         ?.takeIf { it >= 0f } ?: 0.5f
                     detectVerticalDragGestures(
@@ -1233,9 +1233,17 @@ private fun VideoPlayerScreen(
                             mode = if (offset.x < size.width * 0.5f) "volume" else "brightness"
                             gestureActive = true
                             if (mode == "volume") {
-                                activeVolume = latestVolume.value
-                                gestureProgress = activeVolume
-                                gestureInfo = "الصوت ${(activeVolume * 100).toInt()}%"
+                                initialVolumeLevel = viewModel.getDeviceMusicVolume()
+                                maxVolumeLevel = viewModel.getDeviceMusicVolumeMax()
+                                totalVolumeDrag = 0f
+
+                                gestureProgress =
+                                    initialVolumeLevel.toFloat() / maxVolumeLevel.toFloat()
+
+                                val percent =
+                                    (initialVolumeLevel * 100 / maxVolumeLevel)
+
+                                gestureInfo = "صوت الهاتف $percent%"
                             } else {
                                 gestureProgress = brightness
                                 gestureInfo = "السطوع ${(brightness * 100).toInt()}%"
@@ -1245,10 +1253,29 @@ private fun VideoPlayerScreen(
                             change.consume()
                             when (mode) {
                                 "volume" -> {
-                                    activeVolume = (activeVolume - dragAmount / size.height.toFloat()).coerceIn(0f, 1f)
-                                    viewModel.setVolume(activeVolume)
-                                    gestureProgress = activeVolume
-                                    gestureInfo = "الصوت ${(activeVolume * 100).toInt()}%"
+                                    totalVolumeDrag += dragAmount
+
+                                    val levelChange = (
+                                        totalVolumeDrag /
+                                            size.height.toFloat() *
+                                            maxVolumeLevel
+                                    ).toInt()
+
+                                    val requestedLevel = (
+                                        initialVolumeLevel - levelChange
+                                    ).coerceIn(0, maxVolumeLevel)
+
+                                    // استخدم القيمة التي طبقها Android فعلياً.
+                                    val actualLevel =
+                                        viewModel.setDeviceMusicVolume(requestedLevel)
+
+                                    gestureProgress =
+                                        actualLevel.toFloat() / maxVolumeLevel.toFloat()
+
+                                    val actualPercent =
+                                        actualLevel * 100 / maxVolumeLevel
+
+                                    gestureInfo = "صوت الهاتف $actualPercent%"
                                 }
                                 "brightness" -> {
                                     brightness = (brightness - dragAmount / size.height.toFloat()).coerceIn(0.03f, 1f)
