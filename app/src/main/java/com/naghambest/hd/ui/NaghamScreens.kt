@@ -1746,7 +1746,7 @@ private fun PlayerScreen(
                 }
                 val coverModifier = Modifier
                     .fillMaxSize()
-                    .androidx.compose.ui.graphics.graphicsLayer {
+                    .graphicsLayer {
                         scaleX = coverZoom
                         scaleY = coverZoom
                         translationX = coverPanX * size.width * 0.25f
@@ -1761,7 +1761,7 @@ private fun PlayerScreen(
                     )
                 } else {
                     androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.nagham_mv),
+                        painter = androidx.compose.ui.res.painterResource(com.naghambest.hd.R.drawable.music_cover_default),
                         contentDescription = "غلاف افتراضي",
                         modifier = coverModifier,
                         contentScale = coverScale
