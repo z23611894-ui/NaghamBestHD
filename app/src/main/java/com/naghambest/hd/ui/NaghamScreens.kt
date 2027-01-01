@@ -207,6 +207,21 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     var page by rememberSaveable { mutableStateOf(AppPage.LIBRARY) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var settingsSubpageReturn by rememberSaveable { mutableStateOf(false) }
+    var settingsReturnPage by rememberSaveable {
+        mutableStateOf(AppPage.LIBRARY)
+    }
+
+    val openSettings: () -> Unit = {
+        settingsReturnPage = page
+        settingsSubpageReturn = false
+        settingsOpen = true
+    }
+
+    val returnToSettings: () -> Unit = {
+        page = settingsReturnPage
+        settingsSubpageReturn = false
+        settingsOpen = true
+    }
     var displayWidthScale by rememberSaveable {
         mutableFloatStateOf(
             context.getSharedPreferences("nagham_preferences", 0)
@@ -348,18 +363,28 @@ fun NaghamApp(viewModel: NaghamViewModel) {
         if (openPlayerRequest > 0) page = AppPage.PLAYER
     }
 
-    BackHandler(enabled = playlistOpen || settingsOpen || page != AppPage.LIBRARY) {
+    BackHandler(
+        enabled = playlistOpen || settingsOpen ||
+            settingsSubpageReturn || page != AppPage.LIBRARY
+    ) {
         when {
-            playlistOpen -> playlistOpen = false
-            settingsOpen -> settingsOpen = false
-            page != AppPage.LIBRARY && settingsSubpageReturn -> {
-                settingsSubpageReturn = false
-                settingsOpen = true
+            playlistOpen -> {
+                playlistOpen = false
             }
+
+            settingsOpen -> {
+                settingsOpen = false
+            }
+
+            settingsSubpageReturn -> {
+                returnToSettings()
+            }
+
             page == AppPage.PLAYER -> {
                 page = playerReturnPage
                 showFavorites = playerReturnPage == AppPage.FAVORITES
             }
+
             else -> {
                 page = AppPage.LIBRARY
                 showFavorites = false
@@ -414,7 +439,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     search = search,
                     onSearch = { search = it },
                     onSort = selectSort,
-                    onSettings = { settingsOpen = true },
+                    onSettings = openSettings,
                     screenTitle = if (page == AppPage.FAVORITES) "المفضلة" else "المقاطع الصوتية",
                     onTrackClick = {
                         selected ->
@@ -477,18 +502,18 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                         page = playerReturnPage
                         showFavorites = playerReturnPage == AppPage.FAVORITES
                     },
-                    onSettings = { settingsOpen = true },
+                    onSettings = openSettings,
                     onPlaylist = { playlistOpen = true },
                     onArtwork = { artworkLauncher.launch("image/*") },
-                    onTimeSettings = { settingsOpen = true }
+                    onTimeSettings = openSettings
                 )
                 AppPage.TRASH -> TrashScreen(
                     items = trash,
                     onBack = {
-                        page = AppPage.LIBRARY
                         if (settingsSubpageReturn) {
-                            settingsSubpageReturn = false
-                            settingsOpen = true
+                            returnToSettings()
+                        } else {
+                            page = AppPage.LIBRARY
                         }
                     },
                     onRestore = viewModel::restoreTrack,
@@ -504,20 +529,20 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                 )
                 AppPage.COLOR_PREVIEW -> ColorPreviewScreen(
                     onBack = {
-                        page = AppPage.LIBRARY
                         if (settingsSubpageReturn) {
-                            settingsSubpageReturn = false
-                            settingsOpen = true
+                            returnToSettings()
+                        } else {
+                            page = AppPage.LIBRARY
                         }
                     }
                 )
                 AppPage.ERROR_REPORTS -> ErrorReportsScreen(
                     viewModel = viewModel,
                     onBack = {
-                        page = AppPage.LIBRARY
                         if (settingsSubpageReturn) {
-                            settingsSubpageReturn = false
-                            settingsOpen = true
+                            returnToSettings()
+                        } else {
+                            page = AppPage.LIBRARY
                         }
                     }
                 )
@@ -548,7 +573,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                         showFavorites = false
                         page = AppPage.SUMMARIES
                     },
-                    onSettings = { settingsOpen = true },
+                    onSettings = openSettings,
                     onFavorites = {
                         showFavorites = true
                         page = AppPage.FAVORITES
@@ -820,7 +845,9 @@ private fun LibraryScreen(
                     LazyColumn(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
-                        modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 26.dp),
+                        modifier = Modifier.fillMaxSize()
+                            .clipToBounds()
+                            .padding(start = 10.dp, end = 26.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 160.dp + navigationBarBottomInset),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -1426,7 +1453,10 @@ private fun AudioRow(
                     numberLabel,
                     color = TextMuted,
                     fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 Text(
@@ -1453,11 +1483,28 @@ private fun AudioRow(
                                 if (hasResume) Color(0xFF26324D)
                                 else Color(0xFF182231)
                             )
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
 
-                    Text(durationLabel, color = TextMuted, fontSize = 9.sp)
-                    Text(sizeLabel, color = TextMuted, fontSize = 9.sp)
+                    Text(
+                        durationLabel,
+                        color = TextMuted,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        sizeLabel,
+                        color = TextMuted,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
