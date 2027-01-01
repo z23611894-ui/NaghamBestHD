@@ -2530,6 +2530,7 @@ private fun SettingsSheet(
     var emptyLibraryConfirm by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
     val settingsScrollState = rememberScrollState()
+    val cappedSettingsFling = rememberCappedNaghamFlingBehavior()
 
     LaunchedEffect(deleteArmed) {
         if (deleteArmed) {
@@ -2541,7 +2542,7 @@ private fun SettingsSheet(
     Column(
         Modifier.fillMaxWidth().fillMaxHeight(0.94f)
             .clipToBounds()
-            .verticalScroll(settingsScrollState)
+            .verticalScroll(settingsScrollState, flingBehavior = cappedSettingsFling)
             .padding(horizontal = 16.dp).padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -3317,6 +3318,93 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
         }
     }
 
+
+    val exportAllLogsAsJson: () -> Unit = {
+        val logsSnapshot = errorLogs.toList()
+
+        errorScope.launch {
+            val fileResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val jsonLogs = org.json.JSONArray()
+
+                    logsSnapshot.forEachIndexed { index, log ->
+                        val category = when {
+                            log.contains("MAIN_THREAD_JANK", ignoreCase = true) ->
+                                "main_thread_jank"
+                            log.contains("MEDIA3", ignoreCase = true) ||
+                                log.contains("VIDEO", ignoreCase = true) ->
+                                "video"
+                            else -> "application"
+                        }
+
+                        jsonLogs.put(
+                            org.json.JSONObject().apply {
+                                put("number", index + 1)
+                                put("category", category)
+                                put("rawLog", log)
+                            }
+                        )
+                    }
+
+                    val document = org.json.JSONObject().apply {
+                        put("format", "NaghamBestHD-ErrorReports")
+                        put("schemaVersion", 1)
+                        put("exportedAtEpochMs", System.currentTimeMillis())
+                        put("total", jsonLogs.length())
+                        put("logs", jsonLogs)
+                    }
+
+                    java.io.File(
+                        context.cacheDir,
+                        "nagham-error-reports.json"
+                    ).apply {
+                        writeText(document.toString(2), Charsets.UTF_8)
+                    }
+                }
+            }
+
+            fileResult.onSuccess { file ->
+                runCatching {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(
+                            Intent.EXTRA_SUBJECT,
+                            "NaghamBestHD - Error Reports JSON"
+                        )
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = android.content.ClipData.newUri(
+                            context.contentResolver,
+                            "Nagham Error Reports JSON",
+                            uri
+                        )
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+
+                    context.startActivity(
+                        Intent.createChooser(
+                            intent,
+                            "تصدير سجل الأخطاء بصيغة JSON"
+                        )
+                    )
+                }.onFailure {
+                    viewModel.showMessage(
+                        "تعذرت مشاركة ملف JSON: ${it.localizedMessage ?: "خطأ"}"
+                    )
+                }
+            }.onFailure {
+                viewModel.showMessage(
+                    "تعذر إنشاء ملف JSON: ${it.localizedMessage ?: "خطأ"}"
+                )
+            }
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .padding(horizontal = 14.dp)
@@ -3381,6 +3469,15 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
 
                 IconButton(onClick = shareAllLogs) {
                     Icon(Icons.Default.Share, "مشاركة جميع السجلات", tint = Champagne)
+                }
+
+                IconButton(onClick = exportAllLogsAsJson) {
+                    Text(
+                        "JSON",
+                        color = Champagne,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 IconButton(onClick = { showClearAllConfirm = true }) {
