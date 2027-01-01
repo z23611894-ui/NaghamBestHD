@@ -7,9 +7,10 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [AudioTrackEntity::class], version = 2, exportSchema = true)
+@Database(entities = [AudioTrackEntity::class, AudioArtworkEntity::class], version = 3, exportSchema = true)
 abstract class NaghamDatabase : RoomDatabase() {
     abstract fun audioDao(): AudioDao
+    abstract fun artworkDao(): AudioArtworkDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -19,13 +20,24 @@ abstract class NaghamDatabase : RoomDatabase() {
                 db.execSQL("UPDATE audio_tracks SET trackNumber = rowid WHERE trackNumber = 0")
             }
         }
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS audio_artwork (" +
+                    "uri TEXT NOT NULL PRIMARY KEY, " +
+                    "filePath TEXT NOT NULL, " +
+                    "hasArtwork INTEGER NOT NULL)"
+                )
+            }
+        }
+
         @Volatile private var INSTANCE: NaghamDatabase? = null
         fun get(context: Context): NaghamDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(
                 context.applicationContext,
                 NaghamDatabase::class.java,
                 "nagham_library.db"
-            ).addMigrations(MIGRATION_1_2).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).fallbackToDestructiveMigration().build().also { INSTANCE = it }
         }
     }
 }

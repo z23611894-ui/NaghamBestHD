@@ -87,6 +87,8 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.naghambest.hd.data.AudioTrackEntity
+import com.naghambest.hd.data.AudioArtworkEntity
+import com.naghambest.hd.data.NaghamDatabase
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1261,76 +1263,144 @@ private fun AudioArtwork(
     modifier: Modifier = Modifier,
     allowLoad: State<Boolean>
 ) {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
+
     var bitmap by remember(trackUri) {
         mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     }
 
-    LaunchedEffect(trackUri, allowLoad.value) {
-        if (!allowLoad.value) return@LaunchedEffect
-        if (bitmap == null) {
-            val cachedBitmap = withContext(audioArtworkDispatcher) {
-                audioArtworkCache.get(trackUri)
-                    ?.takeUnless { it.isRecycled }
-                    ?.asImageBitmap()
-            }
+    // لا يرتبط التحميل بحالة التمرير أو إعادة إنشاء الشاشة.
+    // المصدر الأساسي هو ملف الغلاف الدائم المسجل في Room.
+    LaunchedEffect(trackUri) {
+        if (bitmap != null) return@LaunchedEffect
 
-            if (cachedBitmap != null) {
-                bitmap = cachedBitmap
-            } else if (
-                allowLoad.value &&
-                audioArtworkMisses.get(trackUri) != true
-            ) {
-                val decoded = withContext(audioArtworkDispatcher) {
+        val loaded = withContext(audioArtworkDispatcher) {
+            val memory = audioArtworkCache.get(trackUri)
+                ?.takeUnless { it.isRecycled }
+
+            if (memory != null) {
+                memory
+            } else {
+                val dao = NaghamDatabase.get(context).artworkDao()
+                val saved = dao.byUri(trackUri)
+
+                val savedBitmap = if (saved?.hasArtwork == true) {
+                    val file = File(saved.filePath)
+                    if (file.isFile && file.length() > 0L) {
+                        runCatching {
+                            BitmapFactory.decodeFile(file.absolutePath)
+                        }.getOrNull()
+                    } else null
+                } else null
+
+                if (savedBitmap != null && !savedBitmap.isRecycled) {
+                    audioArtworkCache.put(trackUri, savedBitmap)
+                    savedBitmap
+                } else if (saved?.hasArtwork == false) {
+                    null
+                } else {
                     val retriever = MediaMetadataRetriever()
+                    var decoded: Bitmap? = null
+
                     try {
-                        retriever.setDataSource(context, Uri.parse(trackUri))
+                        retriever.setDataSource(
+                            context,
+                            Uri.parse(trackUri)
+                        )
+
                         val bytes = retriever.embeddedPicture
 
                         if (bytes != null && bytes.size <= 2_500_000) {
                             val bounds = BitmapFactory.Options().apply {
                                 inJustDecodeBounds = true
                             }
+
                             BitmapFactory.decodeByteArray(
                                 bytes, 0, bytes.size, bounds
                             )
 
                             if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                                var sampleSize = 1
-                                val largestSide = maxOf(
-                                    bounds.outWidth, bounds.outHeight
+                                var sample = 1
+                                val largest = maxOf(
+                                    bounds.outWidth,
+                                    bounds.outHeight
                                 )
 
-                                while (
-                                    largestSide > 256 * sampleSize &&
-                                    sampleSize < 32
-                                ) {
-                                    sampleSize *= 2
+                                while (largest > 256 * sample && sample < 32) {
+                                    sample *= 2
                                 }
 
-                                val options = BitmapFactory.Options().apply {
-                                    inSampleSize = sampleSize
-                                }
-
-                                BitmapFactory.decodeByteArray(
-                                    bytes, 0, bytes.size, options
+                                decoded = BitmapFactory.decodeByteArray(
+                                    bytes,
+                                    0,
+                                    bytes.size,
+                                    BitmapFactory.Options().apply {
+                                        inSampleSize = sample
+                                    }
                                 )
-                            } else null
-                        } else null
+                            }
+                        }
                     } catch (_: Exception) {
-                        null
+                        decoded = null
                     } finally {
                         runCatching { retriever.release() }
                     }
-                }
 
-                if (decoded != null && !decoded.isRecycled) {
-                    audioArtworkCache.put(trackUri, decoded)
-                    bitmap = decoded.asImageBitmap()
-                } else {
-                    audioArtworkMisses.put(trackUri, true)
+                    val digest = java.security.MessageDigest
+                        .getInstance("SHA-256")
+                        .digest(trackUri.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+
+                    val directory = File(context.filesDir, "audio_artwork")
+                    directory.mkdirs()
+
+                    val artworkFile = File(directory, "$digest.jpg")
+
+                    if (decoded != null && !decoded!!.isRecycled) {
+                        val savedSuccessfully = runCatching {
+                            java.io.FileOutputStream(artworkFile).use { output ->
+                                decoded!!.compress(
+                                    Bitmap.CompressFormat.JPEG,
+                                    90,
+                                    output
+                                )
+                                output.flush()
+                            }
+                            artworkFile.isFile && artworkFile.length() > 0L
+                        }.getOrDefault(false)
+
+                        if (savedSuccessfully) {
+                            runCatching {
+                                dao.upsert(
+                                    AudioArtworkEntity(
+                                        uri = trackUri,
+                                        filePath = artworkFile.absolutePath,
+                                        hasArtwork = true
+                                    )
+                                )
+                            }
+                            audioArtworkCache.put(trackUri, decoded!!)
+                        }
+
+                        decoded
+                    } else {
+                        runCatching {
+                            dao.upsert(
+                                AudioArtworkEntity(
+                                    uri = trackUri,
+                                    filePath = "",
+                                    hasArtwork = false
+                                )
+                            )
+                        }
+                        null
+                    }
                 }
             }
+        }
+
+        if (loaded != null && !loaded.isRecycled) {
+            bitmap = loaded.asImageBitmap()
         }
     }
 
