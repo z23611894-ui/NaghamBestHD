@@ -264,35 +264,51 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playTrack(track: AudioTrackEntity, queue: List<AudioTrackEntity> = tracks.value) {
-        val controller = _controller.value
-        val playable = (queue.filterNot { it.isTrashed } + track).distinctBy { it.uri }
-        if (playable.isEmpty()) return
-
-        if (controller == null) {
-            pendingQueue = playable to track.uri
-            val start = savedPositionFor(track)
-            lastTrackPrefs.edit()
-                .putString(LAST_TRACK_KEY, track.uri)
-                .putString("last_track_uri", track.uri)
-                .putLong(LAST_POS_KEY, start)
-                .apply()
-            _lastSavedTrack.value = track.copy(lastPositionMs = start)
-            return
-        }
-
-        _currentTrack.value?.let { previous ->
-            if (previous.uri != track.uri) saveTrackPosition(previous.uri, controller.currentPosition)
-        }
-
-        val startPosition = savedPositionFor(track)
-        val targetIndex = playable.indexOfFirst { it.uri == track.uri }
-        if (targetIndex < 0) return
-        val windowStart = (targetIndex - 24).coerceAtLeast(0)
-        val windowItems = playable.drop(windowStart).take(56)
-        val windowIndex = targetIndex - windowStart
         val request = ++playRequestVersion
         playbackBuildJob?.cancel()
+
         playbackBuildJob = viewModelScope.launch {
+            val preparedQueue = withContext(Dispatchers.Default) {
+                val playable = (queue.filterNot { it.isTrashed } + track)
+                    .distinctBy { it.uri }
+
+                val targetIndex = playable.indexOfFirst { it.uri == track.uri }
+                if (targetIndex < 0) {
+                    null
+                } else {
+                    val windowStart = (targetIndex - 24).coerceAtLeast(0)
+                    val windowItems = playable.drop(windowStart).take(56)
+                    Triple(playable, windowItems, targetIndex - windowStart)
+                }
+            }
+
+            if (request != playRequestVersion || preparedQueue == null) return@launch
+
+            val playable = preparedQueue.first
+            val windowItems = preparedQueue.second
+            val windowIndex = preparedQueue.third
+
+            val controller = _controller.value
+            if (controller == null) {
+                pendingQueue = playable to track.uri
+                val start = savedPositionFor(track)
+                lastTrackPrefs.edit()
+                    .putString(LAST_TRACK_KEY, track.uri)
+                    .putString("last_track_uri", track.uri)
+                    .putLong(LAST_POS_KEY, start)
+                    .apply()
+                _lastSavedTrack.value = track.copy(lastPositionMs = start)
+                return@launch
+            }
+
+            _currentTrack.value?.let { previous ->
+                if (previous.uri != track.uri) {
+                    saveTrackPosition(previous.uri, controller.currentPosition)
+                }
+            }
+
+            val startPosition = savedPositionFor(track)
+
             val artworkUri = withContext(Dispatchers.IO) {
                 _artworkPath.value?.let { path ->
                     runCatching {
@@ -302,14 +318,18 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                     }.getOrNull()
                 }
             }
+
             val embeddedArtwork = if (artworkUri == null) {
                 withContext(Dispatchers.IO) {
                     notificationArtworkCache.get(track.uri) ?: run {
                         val retriever = MediaMetadataRetriever()
                         try {
                             retriever.setDataSource(app, Uri.parse(track.uri))
-                            retriever.embeddedPicture?.takeIf { it.isNotEmpty() && it.size <= 2_500_000 }
-                                ?.also { notificationArtworkCache.put(track.uri, it) }
+                            retriever.embeddedPicture?.takeIf {
+                                it.isNotEmpty() && it.size <= 2_500_000
+                            }?.also {
+                                notificationArtworkCache.put(track.uri, it)
+                            }
                         } catch (_: Exception) {
                             null
                         } finally {
@@ -318,6 +338,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             } else null
+
             val mediaItems = withContext(Dispatchers.Default) {
                 windowItems.map { item ->
                     val metadata = MediaMetadata.Builder()
@@ -330,6 +351,7 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                         .build()
+
                     MediaItem.Builder()
                         .setMediaId(item.uri)
                         .setUri(Uri.parse(item.uri))
@@ -337,16 +359,22 @@ class NaghamViewModel(application: Application) : AndroidViewModel(application) 
                         .build()
                 }
             }
-            if (request != playRequestVersion || _controller.value !== controller) return@launch
+
+            if (request != playRequestVersion || _controller.value !== controller) {
+                return@launch
+            }
+
             _currentTrack.value = track
             _position.value = startPosition
             _duration.value = track.durationMs
             _lastSavedTrack.value = track.copy(lastPositionMs = startPosition)
+
             lastTrackPrefs.edit()
                 .putString(LAST_TRACK_KEY, track.uri)
                 .putString("last_track_uri", track.uri)
                 .putLong(LAST_POS_KEY, startPosition)
                 .apply()
+
             controller.setMediaItems(mediaItems, windowIndex, startPosition)
             controller.prepare()
             controller.play()

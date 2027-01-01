@@ -523,7 +523,14 @@ private fun VideoList(
 @Composable
 private fun VideoFastScroller(state: LazyListState, itemCount: Int, modifier: Modifier = Modifier) {
     if (itemCount < 2) return
-    val scope = rememberCoroutineScope()
+    var requestedIndex by remember(state, itemCount) {
+        mutableIntStateOf(-1)
+    }
+    LaunchedEffect(requestedIndex, itemCount) {
+        if (requestedIndex in 0 until itemCount) {
+            state.scrollToItem(requestedIndex)
+        }
+    }
     val progress by remember(state, itemCount) {
         derivedStateOf {
             val visible = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
@@ -543,7 +550,8 @@ private fun VideoFastScroller(state: LazyListState, itemCount: Int, modifier: Mo
             detectVerticalDragGestures(onVerticalDrag = { change, _ ->
                 change.consume()
                 val fraction = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                scope.launch { state.scrollToItem(((itemCount - 1) * fraction).toInt().coerceIn(0, itemCount - 1)) }
+                requestedIndex = ((itemCount - 1) * fraction)
+                    .toInt().coerceIn(0, itemCount - 1)
             })
         })
         Box(Modifier.align(Alignment.Center).fillMaxHeight().width(2.dp).clip(CircleShape).background(Color(0x665C5474)))
