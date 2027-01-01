@@ -817,7 +817,6 @@ private fun LibraryScreen(
         }
     }
     val scope = rememberCoroutineScope()
-    val cappedLibraryFling = rememberCappedNaghamFlingBehavior()
     var searchExpanded by rememberSaveable { mutableStateOf(search.isNotBlank()) }
     val navigationBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize()) {
@@ -845,7 +844,6 @@ private fun LibraryScreen(
                 } else {
                     LazyColumn(
                         state = listState,
-                        flingBehavior = cappedLibraryFling,
                         overscrollEffect = null,
                         modifier = Modifier.fillMaxSize()
                             .clipToBounds()
@@ -1269,6 +1267,7 @@ private fun AudioArtwork(
     }
 
     LaunchedEffect(trackUri, allowLoad.value) {
+        if (!allowLoad.value) return@LaunchedEffect
         if (bitmap == null) {
             val cachedBitmap = withContext(audioArtworkDispatcher) {
                 audioArtworkCache.get(trackUri)
@@ -1759,9 +1758,9 @@ private fun FastScroller(
                     return@collect
                 }
 
-                // Reduce repeated list repositioning while the finger is moving.
+                // Apply the newest finger position once per display frame.
                 if (draggingAtEmission) {
-                    delay(96L)
+                    androidx.compose.runtime.withFrameNanos { }
                 }
 
                 val currentlyDragging = dragging
