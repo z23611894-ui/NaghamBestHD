@@ -606,6 +606,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
             ModalBottomSheet(
                 onDismissRequest = { settingsOpen = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                sheetGesturesEnabled = false,
                 containerColor = SurfaceDark,
                 contentColor = TextMain,
                 dragHandle = { BottomSheetDefaults.DragHandle(color = DeepGold) }
@@ -1681,11 +1682,10 @@ private fun AudioRow(
 
 @Composable
 private fun rememberCappedNaghamFlingBehavior(): FlingBehavior {
-    val platformFling = ScrollableDefaults.flingBehavior()
-    return remember(platformFling) {
+    return remember {
         object : FlingBehavior {
             override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-                return with(platformFling) { performFling(initialVelocity) }
+                return 0f
             }
         }
     }
