@@ -846,6 +846,7 @@ private fun LibraryScreen(
                     LazyColumn(
                         state = listState,
                         flingBehavior = cappedLibraryFling,
+                        overscrollEffect = null,
                         modifier = Modifier.fillMaxSize()
                             .clipToBounds()
                             .padding(start = 10.dp, end = 26.dp),
@@ -3264,67 +3265,178 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val errorScope = rememberCoroutineScope()
     var errorLogs by remember { mutableStateOf(emptyList<String>()) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+    var clearingLogs by remember { mutableStateOf(false) }
+
     LaunchedEffect(context) {
         errorLogs = withContext(Dispatchers.IO) { getStoredErrorLogs(context) }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowForward, "عودة", tint = Champagne) }
+    val shareAllLogs: () -> Unit = {
+        val completeText = errorLogs.joinToString("\n\n---\n\n")
+        errorScope.launch {
+            val fileResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    java.io.File(context.cacheDir, "nagham-error-reports.txt").apply {
+                        writeText(completeText, Charsets.UTF_8)
+                    }
+                }
+            }
+
+            fileResult.onSuccess { file ->
+                runCatching {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "NaghamBestHD - Error Reports")
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = android.content.ClipData.newUri(
+                            context.contentResolver,
+                            "Nagham Error Reports",
+                            uri
+                        )
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(
+                        Intent.createChooser(intent, "مشاركة ملف سجل الأخطاء")
+                    )
+                }.onFailure {
+                    viewModel.showMessage(
+                        "تعذرت مشاركة الملف: ${it.localizedMessage ?: "خطأ غير معروف"}"
+                    )
+                }
+            }.onFailure {
+                viewModel.showMessage(
+                    "تعذر إنشاء ملف السجل: ${it.localizedMessage ?: "خطأ"}"
+                )
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 14.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowForward, "عودة", tint = Champagne)
+            }
+
             Column(Modifier.weight(1f)) {
-                Text("تقرير الأخطاء (سجل الأعطال)", color = Champagne, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "تقرير الأخطاء (سجل الأعطال)",
+                    color = Champagne,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Text("${errorLogs.size} تقرير مسجل", color = TextMuted, fontSize = 10.sp)
             }
+
             IconButton(onClick = {
-                errorScope.launch(Dispatchers.IO) {
-                    val refreshed = getStoredErrorLogs(context)
-                    withContext(Dispatchers.Main) { errorLogs = refreshed }
+                errorScope.launch {
+                    val refreshed = withContext(Dispatchers.IO) {
+                        getStoredErrorLogs(context)
+                    }
+                    errorLogs = refreshed
+                    viewModel.showMessage("تم تحديث سجل الأخطاء")
                 }
             }) {
                 Icon(Icons.Default.Refresh, "تحديث السجل", tint = Champagne)
             }
+
             if (errorLogs.isNotEmpty()) {
                 IconButton(onClick = {
-                    val allText = errorLogs.joinToString("\n\n---\n\n")
-                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Error Reports", allText))
-                    viewModel.showMessage("تم نسخ جميع التقارير")
-                }) { Icon(Icons.Default.ContentCopy, "نسخ الكل", tint = Champagne) }
+                    val completeText = errorLogs.joinToString("\n\n---\n\n")
+                    val clipboard = context.getSystemService(
+                        android.content.Context.CLIPBOARD_SERVICE
+                    ) as android.content.ClipboardManager
 
-                IconButton(onClick = {
-                    val allText = errorLogs.joinToString("\n\n---\n\n")
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "NaghamBestHD Error Reports")
-                        putExtra(Intent.EXTRA_TEXT, allText)
+                    val copied = runCatching {
+                        clipboard.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "NaghamBestHD Error Reports",
+                                completeText
+                            )
+                        )
+                        clipboard.hasPrimaryClip() &&
+                            clipboard.primaryClip?.getItemAt(0)?.text?.toString() == completeText
+                    }.getOrDefault(false)
+
+                    if (copied) {
+                        viewModel.showMessage("تم التحقق من نسخ جميع التقارير إلى الحافظة")
+                    } else {
+                        viewModel.showMessage("تعذر التحقق من نسخ النص كاملاً؛ سيتم فتح مشاركة الملف")
+                        shareAllLogs()
                     }
-                    runCatching { context.startActivity(Intent.createChooser(intent, "مشاركة تقارير الأخطاء")) }
-                }) { Icon(Icons.Default.Share, "مشاركة", tint = Champagne) }
+                }) {
+                    Icon(Icons.Default.ContentCopy, "نسخ الكل", tint = Champagne)
+                }
+
+                IconButton(onClick = shareAllLogs) {
+                    Icon(Icons.Default.Share, "مشاركة جميع السجلات", tint = Champagne)
+                }
+
+                IconButton(onClick = { showClearAllConfirm = true }) {
+                    Icon(Icons.Default.DeleteSweep, "حذف جميع السجلات", tint = Danger)
+                }
             }
         }
 
         if (errorLogs.isEmpty()) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Icon(Icons.Default.CheckCircle, null, tint = RoyalGold, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.height(10.dp))
                 Text("لا توجد أخطاء مسجلة حتى الآن", color = Champagne, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("ستظهر هنا الأعطال التي يرصدها التطبيق ومشغل الفيديو.", color = TextMuted, fontSize = 11.sp)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
                 itemsIndexed(errorLogs) { index, log ->
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardDark)
-                            .border(0.7.dp, Color(0xFF283247), RoundedCornerShape(14.dp)).padding(12.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(CardDark)
+                            .border(0.7.dp, Color(0xFF283247), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("خطأ #${errorLogs.size - index}", color = Danger, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(
+                                "خطأ #${errorLogs.size - index}",
+                                color = Danger,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
                             OutlinedButton(
                                 onClick = {
-                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Error Report", log))
-                                    viewModel.showMessage("تم نسخ التقرير")
+                                    val clipboard = context.getSystemService(
+                                        android.content.Context.CLIPBOARD_SERVICE
+                                    ) as android.content.ClipboardManager
+                                    val copied = runCatching {
+                                        clipboard.setPrimaryClip(
+                                            android.content.ClipData.newPlainText("Error Report", log)
+                                        )
+                                        clipboard.hasPrimaryClip() &&
+                                            clipboard.primaryClip?.getItemAt(0)?.text?.toString() == log
+                                    }.getOrDefault(false)
+                                    viewModel.showMessage(
+                                        if (copied) "تم نسخ التقرير والتحقق منه"
+                                        else "تعذر التحقق من النسخ"
+                                    )
                                 },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, DeepGold),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Champagne),
@@ -3335,26 +3447,96 @@ private fun ErrorReportsScreen(viewModel: NaghamViewModel, onBack: () -> Unit) {
                                 Text("نسخ", fontSize = 10.sp)
                             }
                         }
+
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(when { log.contains("MAIN_THREAD_JANK") -> "تهنيج الخيط الرئيسي"; log.contains("MEDIA3") || log.contains("VIDEO") -> "سجل مشغل الفيديو"; else -> "سجل التطبيق" }, color = Champagne, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(
+                                when {
+                                    log.contains("MAIN_THREAD_JANK") -> "تهنيج الخيط الرئيسي"
+                                    log.contains("MEDIA3") || log.contains("VIDEO") -> "سجل مشغل الفيديو"
+                                    else -> "سجل التطبيق"
+                                },
+                                color = Champagne,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
                             IconButton(onClick = {
                                 errorScope.launch(Dispatchers.IO) {
                                     val removed = deleteStoredErrorLog(context, log)
+                                    val refreshed = getStoredErrorLogs(context)
                                     withContext(Dispatchers.Main) {
-                                        if (removed) {
-                                            errorLogs = errorLogs.filterNot { it == log }
-                                            viewModel.showMessage("تم حذف السجل المحدد")
-                                        }
+                                        errorLogs = refreshed
+                                        if (removed) viewModel.showMessage("تم حذف السجل المحدد")
                                     }
                                 }
-                            }) { Icon(Icons.Default.DeleteOutline, "حذف السجل", tint = Danger) }
+                            }) {
+                                Icon(Icons.Default.DeleteOutline, "حذف السجل", tint = Danger)
+                            }
                         }
-                        Text(log, color = TextMain, fontSize = 11.sp, maxLines = 100, overflow = TextOverflow.Ellipsis)
+
+                        Text(
+                            log,
+                            color = TextMain,
+                            fontSize = 11.sp,
+                            maxLines = 100,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
     }
+
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!clearingLogs) showClearAllConfirm = false },
+            containerColor = SurfaceDark,
+            title = { Text("حذف جميع سجلات الأخطاء؟", color = Champagne) },
+            text = {
+                Text(
+                    "سيتم حذف جميع سجلات التطبيق والفيديو والتشخيصات والسجلات القديمة نهائياً. لا يمكن التراجع عن هذا الإجراء.",
+                    color = TextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !clearingLogs,
+                    onClick = {
+                        clearingLogs = true
+                        errorScope.launch {
+                            withContext(Dispatchers.IO) {
+                                clearStoredErrorLogs(context)
+                            }
+                            errorLogs = emptyList()
+                            clearingLogs = false
+                            showClearAllConfirm = false
+                            viewModel.showMessage("تم حذف جميع سجلات الأخطاء")
+                        }
+                    }
+                ) {
+                    Text(if (clearingLogs) "جارٍ الحذف..." else "حذف الكل", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !clearingLogs,
+                    onClick = { showClearAllConfirm = false }
+                ) {
+                    Text("إلغاء", color = TextMuted)
+                }
+            }
+        )
+    }
+}
+
+
+private fun clearStoredErrorLogs(context: android.content.Context) {
+    context.getSharedPreferences("nagham_errors", android.content.Context.MODE_PRIVATE)
+        .edit().remove("logs").apply()
+
+    CrashHandler.clearLogs(context)
+    com.nagham.videoplayer.CrashLogger.clear(context)
+    com.nagham.diagnostics.AppDiagnosticsRecorder.clearLogs(context)
 }
 
 private fun deleteStoredErrorLog(context: android.content.Context, entry: String): Boolean {
