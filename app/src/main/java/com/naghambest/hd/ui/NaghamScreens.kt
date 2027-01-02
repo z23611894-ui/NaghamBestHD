@@ -75,7 +75,7 @@ import androidx.compose.ui.layout.ContentScale
 
 
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -1777,7 +1777,8 @@ private fun FastScroller(
     listState: androidx.compose.foundation.lazy.LazyListState,
     itemCount: Int
 ) {
-    var dragFraction by remember { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var indicatorVisible by remember { mutableStateOf(false) }
 
@@ -1824,7 +1825,7 @@ private fun FastScroller(
     ) {
         IconButton(
             onClick = {
-                kotlinx.coroutines.MainScope().launch {
+                scope.launch {
                     listState.scrollToItem(0)
                 }
             },
@@ -1844,9 +1845,7 @@ private fun FastScroller(
                 .fillMaxWidth()
                 .pointerInput(listState, itemCount) {
                     awaitEachGesture {
-                        val down = awaitPointerEventScope {
-                            awaitFirstDown(requireUnconsumed = false)
-                        }
+                        val down = awaitFirstDown(requireUnconsumed = false)
 
                         dragging = true
                         indicatorVisible = true
@@ -1881,9 +1880,7 @@ private fun FastScroller(
 
                         try {
                             while (true) {
-                                val event = awaitPointerEventScope {
-                                    awaitPointerEvent()
-                                }
+                                val event = awaitPointerEvent()
 
                                 val change = event.changes.firstOrNull {
                                     it.id == down.id
@@ -1955,7 +1952,7 @@ private fun FastScroller(
 
         IconButton(
             onClick = {
-                kotlinx.coroutines.MainScope().launch {
+                scope.launch {
                     listState.scrollToItem((itemCount - 1).coerceAtLeast(0))
                 }
             },

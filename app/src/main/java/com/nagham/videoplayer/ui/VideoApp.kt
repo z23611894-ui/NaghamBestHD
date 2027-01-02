@@ -757,11 +757,7 @@ private fun VideoThumbnail(uriText: String, modifier: Modifier = Modifier) {
 @Composable
 private fun TrashScreen(items: List<VideoTrackEntity>, onRestore: (VideoTrackEntity) -> Unit) {
     if (items.isEmpty()) EmptyState("سلة الفيديو فارغة", "الفيديوهات التي تنقلها إلى السلة ستبقى هنا ويمكن استعادتها.")
-    else LazyColumn(
-                            state = folderRootListState,
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
+    else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         items(items, key = { it.uri }) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBg).padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
                 VideoThumbnail(it.uri, Modifier.width(86.dp).height(56.dp))
