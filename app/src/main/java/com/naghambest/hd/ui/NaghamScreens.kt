@@ -1819,6 +1819,18 @@ var dragFraction by remember { mutableFloatStateOf(0f) }
         }
     }
 
+    val scrollDeltaChannel = remember(listState) {
+        kotlinx.coroutines.channels.Channel<Float>(
+            kotlinx.coroutines.channels.Channel.UNLIMITED
+        )
+    }
+
+    LaunchedEffect(scrollDeltaChannel) {
+        for (delta in scrollDeltaChannel) {
+            listState.scrollBy(delta)
+        }
+    }
+
     Column(
         modifier.padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1897,7 +1909,7 @@ var dragFraction by remember { mutableFloatStateOf(0f) }
 
                                     // تنفيذ متتابع داخل نفس إيماءة الإصبع:
                                     // لا توجد مهام launch متنافسة ولا قفزات فهرسية.
-                                    listState.scrollBy(
+                                    scrollDeltaChannel.trySend(
                                         fingerDeltaPixels * pixelsPerTrackPixel
                                     )
                                 }
