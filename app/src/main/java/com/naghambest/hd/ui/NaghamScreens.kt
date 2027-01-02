@@ -104,6 +104,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 
 
 import kotlinx.coroutines.withContext
@@ -1281,6 +1282,8 @@ private fun AudioArtwork(
     // لا يرتبط التحميل بحالة التمرير أو إعادة إنشاء الشاشة.
     // المصدر الأساسي هو ملف الغلاف الدائم المسجل في Room.
     LaunchedEffect(trackUri) {
+        snapshotFlow { allowLoad.value }.first { it }
+
         if (bitmap != null) return@LaunchedEffect
 
         val loaded = withContext(audioArtworkDispatcher) {
@@ -1819,15 +1822,29 @@ var dragFraction by remember { mutableFloatStateOf(0f) }
         }
     }
 
-    val scrollDeltaChannel = remember(listState) {
-        kotlinx.coroutines.channels.Channel<Float>(
-            kotlinx.coroutines.channels.Channel.UNLIMITED
+    val pendingScrollDelta = remember(listState) {
+        floatArrayOf(0f)
+    }
+    val pendingScrollLock = remember(listState) { Any() }
+    val scrollWakeups = remember(listState) {
+        kotlinx.coroutines.channels.Channel<Unit>(
+            kotlinx.coroutines.channels.Channel.CONFLATED
         )
     }
 
-    LaunchedEffect(scrollDeltaChannel) {
-        for (delta in scrollDeltaChannel) {
-            listState.scrollBy(delta)
+    LaunchedEffect(listState, scrollWakeups) {
+        for (signal in scrollWakeups) {
+            androidx.compose.runtime.withFrameNanos { }
+
+            val delta = synchronized(pendingScrollLock) {
+                pendingScrollDelta[0].also {
+                    pendingScrollDelta[0] = 0f
+                }
+            }
+
+            if (delta != 0f) {
+                listState.scrollBy(delta)
+            }
         }
     }
 
@@ -1907,11 +1924,14 @@ var dragFraction by remember { mutableFloatStateOf(0f) }
                                     dragFraction =
                                         (currentY / trackHeight).coerceIn(0f, 1f)
 
-                                    // تنفيذ متتابع داخل نفس إيماءة الإصبع:
-                                    // لا توجد مهام launch متنافسة ولا قفزات فهرسية.
-                                    scrollDeltaChannel.trySend(
+                                    val pixelDelta =
                                         fingerDeltaPixels * pixelsPerTrackPixel
-                                    )
+
+                                    synchronized(pendingScrollLock) {
+                                        pendingScrollDelta[0] += pixelDelta
+                                    }
+
+                                    scrollWakeups.trySend(Unit)
                                 }
 
                                 lastY = currentY
