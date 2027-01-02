@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -123,6 +124,27 @@ fun VideoApp(viewModel: VideoViewModel) {
     var mediaListOpen by rememberSaveable { mutableStateOf(false) }
     val mainVideoListState = rememberLazyListState()
     val folderVideoListState = rememberLazyListState()
+    val folderRootListState = rememberLazyListState()
+    val mainVideoGridState = rememberLazyGridState()
+    val folderVideoGridState = rememberLazyGridState()
+
+    var playerReturnPage by rememberSaveable { mutableStateOf("videos") }
+    var playerReturnFolderKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var playerReturnGridView by rememberSaveable { mutableStateOf(false) }
+
+    fun savePlayerOrigin() {
+        playerReturnPage = page
+        playerReturnFolderKey = selectedFolderKey
+        playerReturnGridView = gridView
+    }
+
+    fun closePlayerAndRestoreOrigin() {
+        viewModel.onPlayerScreenClosed()
+        page = playerReturnPage
+        selectedFolderKey = playerReturnFolderKey
+        gridView = playerReturnGridView
+    }
+
     var pendingActions by remember { mutableStateOf<List<VideoTrackEntity>?>(null) }
     var pendingSdItems by remember { mutableStateOf<List<VideoTrackEntity>>(emptyList()) }
 
@@ -140,7 +162,10 @@ fun VideoApp(viewModel: VideoViewModel) {
 
     LaunchedEffect(openPlayerRequest) {
         if (openPlayerRequest) {
-            page = "player"
+            if (page != "player") {
+                savePlayerOrigin()
+                page = "player"
+            }
             viewModel.consumeOpenPlayerRequest()
         }
     }
@@ -172,7 +197,7 @@ fun VideoApp(viewModel: VideoViewModel) {
     BackHandler(enabled = mediaListOpen || page == "player" || page == "logs" || selectedFolderKey != null) {
         when {
             mediaListOpen -> mediaListOpen = false
-            page == "player" -> { viewModel.onPlayerScreenClosed(); page = "videos" }
+            page == "player" -> closePlayerAndRestoreOrigin()
             page == "logs" -> {
                 page = "videos"
                 if (logsReturnToSettings) {
@@ -304,7 +329,15 @@ fun VideoApp(viewModel: VideoViewModel) {
             if (page != "player" && page != "logs") {
                 NavigationBar(containerColor = Color(0xFF100D1E), contentColor = SoftText) {
                     NavigationBarItem(
-                        selected = false, onClick = { if (lastVideo != null) { viewModel.playVideo(lastVideo); page = "player" } else page = "videos" },
+                        selected = false, onClick = {
+                            if (lastVideo != null) {
+                                savePlayerOrigin()
+                                viewModel.playVideo(lastVideo)
+                                page = "player"
+                            } else {
+                                page = "videos"
+                            }
+                        },
                         icon = { Icon(Icons.Default.History, null) }, label = { Text("تابع المشاهدة", fontSize = 9.sp) },
                         enabled = lastVideo != null,
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = CardRaised, disabledIconColor = MutedText.copy(alpha = .35f), disabledTextColor = MutedText.copy(alpha = .35f))
@@ -358,7 +391,7 @@ fun VideoApp(viewModel: VideoViewModel) {
             when (page) {
                 "player" -> VideoPlayerScreen(
                     viewModel = viewModel,
-                    onBack = { viewModel.onPlayerScreenClosed(); page = "videos" },
+                    onBack = { closePlayerAndRestoreOrigin() },
                     onSettings = { settingsOpen = true },
                     playlistOpen = mediaListOpen,
                     onOpenPlaylist = { mediaListOpen = true }
@@ -385,15 +418,24 @@ fun VideoApp(viewModel: VideoViewModel) {
                             VideoList(
                                 list = selectedFolder.items.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) },
                                 state = folderVideoListState,
-                                onOpen = { viewModel.playVideo(it, selectedFolder.items); page = "player" },
+                                onOpen = {
+                                    savePlayerOrigin()
+                                    viewModel.playVideo(it, selectedFolder.items)
+                                    page = "player"
+                                },
                                 onActions = { pendingActions = listOf(it) },
-                                gridView = gridView
+                                gridView = gridView,
+                                gridState = folderVideoGridState
                             )
                         }
                     } else {
                         val shownFolders = folders.filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) }
                         if (shownFolders.isEmpty()) EmptyState("لا توجد مجلدات فيديو", "عند العثور على فيديوهات الهاتف ستظهر هنا المجلدات والسلاسل والحلقات.")
-                        else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        else LazyColumn(
+                            state = folderRootListState,
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
                             items(shownFolders, key = { it.key }) { folder ->
                                 FolderCard(folder, onClick = { selectedFolderKey = folder.key }, onLongPress = { pendingActions = folder.items })
                             }
@@ -416,9 +458,14 @@ fun VideoApp(viewModel: VideoViewModel) {
                         ) else VideoList(
                             list = filteredVideos,
                             state = mainVideoListState,
-                            onOpen = { viewModel.playVideo(it, filteredVideos); page = "player" },
+                            onOpen = {
+                                savePlayerOrigin()
+                                viewModel.playVideo(it, filteredVideos)
+                                page = "player"
+                            },
                             onActions = { pendingActions = listOf(it) },
-                            gridView = gridView
+                            gridView = gridView,
+                            gridState = mainVideoGridState
                         )
                     }
                 }
@@ -475,10 +522,10 @@ private fun VideoList(
     state: LazyListState,
     onOpen: (VideoTrackEntity) -> Unit,
     onActions: (VideoTrackEntity) -> Unit,
-    gridView: Boolean = false
+    gridView: Boolean = false,
+    gridState: LazyGridState
 ) {
     val diagnosticContext = LocalContext.current
-    val gridState = rememberLazyGridState()
     LaunchedEffect(state, list, gridView, gridState) {
         var previousIndex = state.firstVisibleItemIndex
         snapshotFlow { if (gridView) gridState.firstVisibleItemIndex else state.firstVisibleItemIndex }.collect { index ->
@@ -710,7 +757,11 @@ private fun VideoThumbnail(uriText: String, modifier: Modifier = Modifier) {
 @Composable
 private fun TrashScreen(items: List<VideoTrackEntity>, onRestore: (VideoTrackEntity) -> Unit) {
     if (items.isEmpty()) EmptyState("سلة الفيديو فارغة", "الفيديوهات التي تنقلها إلى السلة ستبقى هنا ويمكن استعادتها.")
-    else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    else LazyColumn(
+                            state = folderRootListState,
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
         items(items, key = { it.uri }) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBg).padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
                 VideoThumbnail(it.uri, Modifier.width(86.dp).height(56.dp))

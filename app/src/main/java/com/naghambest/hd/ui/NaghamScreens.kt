@@ -36,6 +36,7 @@ import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -74,6 +75,7 @@ import androidx.compose.ui.layout.ContentScale
 
 
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.awaitFirstDown
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -1775,7 +1777,6 @@ private fun FastScroller(
     listState: androidx.compose.foundation.lazy.LazyListState,
     itemCount: Int
 ) {
-    val scope = rememberCoroutineScope()
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var indicatorVisible by remember { mutableStateOf(false) }
@@ -1784,14 +1785,24 @@ private fun FastScroller(
         derivedStateOf {
             val info = listState.layoutInfo
             val visible = info.visibleItemsInfo
-            if (itemCount <= 1 || visible.isEmpty()) 0f
-            else {
+
+            if (itemCount <= 1 || visible.isEmpty()) {
+                0f
+            } else {
+                var total = 0f
+                visible.forEach { total += it.size.toFloat() }
+
+                val average = (total / visible.size).coerceAtLeast(1f)
+                val estimatedTotal =
+                    (average * itemCount).coerceAtLeast(info.viewportSize.height.toFloat())
+                val scrollRange =
+                    (estimatedTotal - info.viewportSize.height).coerceAtLeast(1f)
+
                 val first = visible.first()
-                val averageExtent = visible.map { it.size.toFloat() }.average().toFloat()
-                    .coerceAtLeast(1f)
-                val progress = first.index +
-                    listState.firstVisibleItemScrollOffset / averageExtent
-                (progress / (itemCount - 1).toFloat()).coerceIn(0f, 1f)
+                val currentPixel =
+                    first.index * average + listState.firstVisibleItemScrollOffset
+
+                (currentPixel / scrollRange).coerceIn(0f, 1f)
             }
         }
     }
@@ -1813,7 +1824,9 @@ private fun FastScroller(
     ) {
         IconButton(
             onClick = {
-                scope.launch { listState.scrollToItem(0) }
+                kotlinx.coroutines.MainScope().launch {
+                    listState.scrollToItem(0)
+                }
             },
             modifier = Modifier.size(23.dp)
         ) {
@@ -1829,43 +1842,77 @@ private fun FastScroller(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(itemCount, listState) {
-                    detectVerticalDragGestures(
-                        onDragStart = { point ->
-                            dragging = true
-                            dragFraction = (
-                                point.y / size.height.coerceAtLeast(1)
-                            ).coerceIn(0f, 1f)
-                        },
-                        onDragEnd = { dragging = false },
-                        onDragCancel = { dragging = false },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-
-                            val info = listState.layoutInfo
-                            val visible = info.visibleItemsInfo
-                            val averageExtent = if (visible.isNotEmpty()) {
-                                visible.map { it.size.toFloat() }.average().toFloat()
-                            } else {
-                                info.viewportSize.height.toFloat()
-                            }.coerceAtLeast(1f)
-
-                            val estimatedContentHeight =
-                                averageExtent * itemCount.coerceAtLeast(1)
-
-                            val trackHeight = size.height.toFloat().coerceAtLeast(1f)
-
-                            // تحويل حركة الإصبع إلى مسافة بكسلية فعلية.
-                            val pixelDelta =
-                                dragAmount * estimatedContentHeight / trackHeight
-
-                            scope.launch { listState.scrollBy(pixelDelta) }
-
-                            dragFraction = (
-                                dragFraction + dragAmount / trackHeight
-                            ).coerceIn(0f, 1f)
+                .pointerInput(listState, itemCount) {
+                    awaitEachGesture {
+                        val down = awaitPointerEventScope {
+                            awaitFirstDown(requireUnconsumed = false)
                         }
-                    )
+
+                        dragging = true
+                        indicatorVisible = true
+
+                        val trackHeight = size.height.toFloat().coerceAtLeast(1f)
+                        var lastY = down.position.y
+                        dragFraction = (lastY / trackHeight).coerceIn(0f, 1f)
+
+                        val info = listState.layoutInfo
+                        val visible = info.visibleItemsInfo
+
+                        var totalVisiblePixels = 0f
+                        visible.forEach { totalVisiblePixels += it.size.toFloat() }
+
+                        val averageItemPixels = if (visible.isNotEmpty()) {
+                            totalVisiblePixels / visible.size
+                        } else {
+                            info.viewportSize.height.toFloat()
+                        }.coerceAtLeast(1f)
+
+                        // هذا تقدير لمقياس المحتوى بالبكسل فقط.
+                        // لا نستخدم scrollToItem ولا نقفز إلى رقم ملف.
+                        val estimatedContentPixels =
+                            averageItemPixels * itemCount.coerceAtLeast(1)
+
+                        val scrollablePixels = (
+                            estimatedContentPixels - info.viewportSize.height
+                        ).coerceAtLeast(1f)
+
+                        val pixelsPerTrackPixel =
+                            scrollablePixels / trackHeight
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEventScope {
+                                    awaitPointerEvent()
+                                }
+
+                                val change = event.changes.firstOrNull {
+                                    it.id == down.id
+                                } ?: break
+
+                                val currentY = change.position.y
+                                val fingerDeltaPixels = currentY - lastY
+
+                                if (fingerDeltaPixels != 0f) {
+                                    change.consume()
+
+                                    dragFraction =
+                                        (currentY / trackHeight).coerceIn(0f, 1f)
+
+                                    // تنفيذ متتابع داخل نفس إيماءة الإصبع:
+                                    // لا توجد مهام launch متنافسة ولا قفزات فهرسية.
+                                    listState.scrollBy(
+                                        fingerDeltaPixels * pixelsPerTrackPixel
+                                    )
+                                }
+
+                                lastY = currentY
+
+                                if (!change.pressed) break
+                            }
+                        } finally {
+                            dragging = false
+                        }
+                    }
                 },
             contentAlignment = Alignment.TopCenter
         ) {
@@ -1877,25 +1924,23 @@ private fun FastScroller(
                         if (indicatorVisible) {
                             drawRoundRect(
                                 color = Color(0xFF273247),
-                                cornerRadius =
-                                    androidx.compose.ui.geometry.CornerRadius(
-                                        size.width / 2f
-                                    )
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                    size.width / 2f
+                                )
                             )
                         }
                     }
             )
 
             val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
+            val thumbFraction = if (dragging) dragFraction else scrollFraction
 
             Box(
                 Modifier
                     .offset {
-                        val fraction =
-                            if (dragging) dragFraction else scrollFraction
                         androidx.compose.ui.unit.IntOffset(
                             0,
-                            (available * fraction).roundToPx()
+                            (available * thumbFraction).roundToPx()
                         )
                     }
                     .width(13.dp)
@@ -1910,9 +1955,8 @@ private fun FastScroller(
 
         IconButton(
             onClick = {
-                scope.launch {
-                    val last = (itemCount - 1).coerceAtLeast(0)
-                    listState.scrollToItem(last)
+                kotlinx.coroutines.MainScope().launch {
+                    listState.scrollToItem((itemCount - 1).coerceAtLeast(0))
                 }
             },
             modifier = Modifier.size(23.dp)
@@ -1926,6 +1970,7 @@ private fun FastScroller(
         }
     }
 }
+
 @Composable
 private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
