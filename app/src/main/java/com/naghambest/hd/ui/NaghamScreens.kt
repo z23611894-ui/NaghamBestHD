@@ -1859,7 +1859,7 @@ private fun FastScroller(
                             val pixelDelta =
                                 dragAmount * estimatedContentHeight / trackHeight
 
-                            listState.scrollBy(pixelDelta)
+                            scope.launch { listState.scrollBy(pixelDelta) }
 
                             dragFraction = (
                                 dragFraction + dragAmount / trackHeight
