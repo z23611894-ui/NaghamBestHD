@@ -18,6 +18,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.Image
@@ -31,6 +36,7 @@ import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -240,6 +246,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
     }
     val libraryListState = rememberLazyListState()
     val favoritesListState = rememberLazyListState()
+    val summariesListState = rememberLazyListState()
     var libraryNavHeightPx by remember { mutableIntStateOf(0) }
     val libraryNavHeight = with(LocalDensity.current) {
         libraryNavHeightPx.toDp()
@@ -467,7 +474,7 @@ fun NaghamApp(viewModel: NaghamViewModel) {
                     onSummaries = { showFavorites = false; page = AppPage.SUMMARIES }
                 )
                 AppPage.SUMMARIES -> SummaryScreen(
-                    listState = rememberLazyListState(),
+                    listState = summariesListState,
                     tracks = summaryTracks,
                     current = current,
                     resumeTrack = summaryResumeTrack,
@@ -1761,6 +1768,7 @@ private fun rememberCappedNaghamFlingBehavior(): FlingBehavior {
     }
 }
 
+
 @Composable
 private fun FastScroller(
     modifier: Modifier,
@@ -1768,36 +1776,22 @@ private fun FastScroller(
     itemCount: Int
 ) {
     val scope = rememberCoroutineScope()
-
-    val thumbBrush = remember(Champagne, RoyalGold) {
-        Brush.verticalGradient(listOf(Champagne, RoyalGold))
-    }
-
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
-    var requestedIndex by remember(itemCount) { mutableIntStateOf(0) }
-    var settleTarget by remember(itemCount) { mutableIntStateOf(-1) }
-    var indicatorVisible by remember(listState) { mutableStateOf(false) }
+    var indicatorVisible by remember { mutableStateOf(false) }
 
     val scrollFraction by remember(listState, itemCount) {
         derivedStateOf {
-            if (itemCount <= 1) {
-                0f
-            } else {
-                val index = listState.firstVisibleItemIndex
-                val firstItem = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == index }
-
-                val itemProgress =
-                    if (firstItem != null && firstItem.size > 0) {
-                        listState.firstVisibleItemScrollOffset.toFloat() /
-                            firstItem.size.toFloat()
-                    } else {
-                        0f
-                    }
-
-                ((index + itemProgress) / (itemCount - 1).toFloat())
-                    .coerceIn(0f, 1f)
+            val info = listState.layoutInfo
+            val visible = info.visibleItemsInfo
+            if (itemCount <= 1 || visible.isEmpty()) 0f
+            else {
+                val first = visible.first()
+                val averageExtent = visible.map { it.size.toFloat() }.average().toFloat()
+                    .coerceAtLeast(1f)
+                val progress = first.index +
+                    listState.firstVisibleItemScrollOffset / averageExtent
+                (progress / (itemCount - 1).toFloat()).coerceIn(0f, 1f)
             }
         }
     }
@@ -1813,56 +1807,13 @@ private fun FastScroller(
         }
     }
 
-    // Combine rapid finger changes and process only the latest requested index.
-    LaunchedEffect(listState, itemCount) {
-        if (itemCount <= 0) return@LaunchedEffect
-
-        snapshotFlow {
-            dragging to (if (dragging) requestedIndex else settleTarget)
-        }
-            .distinctUntilChanged()
-            .conflate()
-            .collect { (draggingAtEmission, target) ->
-
-                if (target !in 0 until itemCount) {
-                    return@collect
-                }
-
-                // Apply the newest finger position once per display frame.
-                if (draggingAtEmission) {
-                    androidx.compose.runtime.withFrameNanos { }
-                }
-
-                val currentlyDragging = dragging
-                val latestTarget = if (currentlyDragging) requestedIndex else target
-
-                if (latestTarget in 0 until itemCount) {
-                    if (currentlyDragging) {
-                        listState.requestScrollToItem(latestTarget)
-                    } else if (latestTarget != listState.firstVisibleItemIndex) {
-                        listState.scrollToItem(latestTarget)
-                    }
-                }
-
-                if (!currentlyDragging && settleTarget == target) {
-                    settleTarget = -1
-                }
-            }
-    }
-
     Column(
         modifier.padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         IconButton(
             onClick = {
-                scope.launch {
-                    if (itemCount > 0 &&
-                        listState.firstVisibleItemIndex != 0
-                    ) {
-                        listState.scrollToItem(0)
-                    }
-                }
+                scope.launch { listState.scrollToItem(0) }
             },
             modifier = Modifier.size(23.dp)
         ) {
@@ -1878,49 +1829,46 @@ private fun FastScroller(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(itemCount) {
+                .pointerInput(itemCount, listState) {
                     detectVerticalDragGestures(
                         onDragStart = { point ->
-                            settleTarget = -1
                             dragging = true
-
                             dragFraction = (
-                                point.y /
-                                    size.height.coerceAtLeast(1)
+                                point.y / size.height.coerceAtLeast(1)
                             ).coerceIn(0f, 1f)
-
-                            requestedIndex = (
-                                dragFraction *
-                                    (itemCount - 1).coerceAtLeast(0)
-                            ).roundToInt()
                         },
-                        onDragEnd = {
-                            dragging = false
-                            settleTarget = requestedIndex
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            settleTarget = requestedIndex
-                        },
+                        onDragEnd = { dragging = false },
+                        onDragCancel = { dragging = false },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
 
-                            dragFraction = (
-                                dragFraction +
-                                    dragAmount /
-                                    size.height.coerceAtLeast(1)
-                            ).coerceIn(0f, 1f)
+                            val info = listState.layoutInfo
+                            val visible = info.visibleItemsInfo
+                            val averageExtent = if (visible.isNotEmpty()) {
+                                visible.map { it.size.toFloat() }.average().toFloat()
+                            } else {
+                                info.viewportSize.height.toFloat()
+                            }.coerceAtLeast(1f)
 
-                            requestedIndex = (
-                                dragFraction *
-                                    (itemCount - 1).coerceAtLeast(0)
-                            ).roundToInt()
+                            val estimatedContentHeight =
+                                averageExtent * itemCount.coerceAtLeast(1)
+
+                            val trackHeight = size.height.toFloat().coerceAtLeast(1f)
+
+                            // تحويل حركة الإصبع إلى مسافة بكسلية فعلية.
+                            val pixelDelta =
+                                dragAmount * estimatedContentHeight / trackHeight
+
+                            listState.scrollBy(pixelDelta)
+
+                            dragFraction = (
+                                dragFraction + dragAmount / trackHeight
+                            ).coerceIn(0f, 1f)
                         }
                     )
                 },
             contentAlignment = Alignment.TopCenter
         ) {
-            // Track: draw directly without an extra graphics layer.
             Box(
                 Modifier
                     .width(3.dp)
@@ -1940,13 +1888,11 @@ private fun FastScroller(
 
             val available = (maxHeight - 35.dp).coerceAtLeast(0.dp)
 
-            // Read the changing fraction during layout, not composition.
             Box(
                 Modifier
                     .offset {
                         val fraction =
                             if (dragging) dragFraction else scrollFraction
-
                         androidx.compose.ui.unit.IntOffset(
                             0,
                             (available * fraction).roundToPx()
@@ -1954,39 +1900,19 @@ private fun FastScroller(
                     }
                     .width(13.dp)
                     .height(35.dp)
-                    .drawBehind {
-                        if (indicatorVisible) {
-                            val radius =
-                                androidx.compose.ui.geometry.CornerRadius(
-                                    7.dp.toPx()
-                                )
-
-                            drawRoundRect(
-                                brush = thumbBrush,
-                                cornerRadius = radius
-                            )
-
-                            drawRoundRect(
-                                color = Champagne,
-                                cornerRadius = radius,
-                                style =
-                                    androidx.compose.ui.graphics.drawscope.Stroke(
-                                        width = 1.dp.toPx()
-                                    )
-                            )
-                        }
-                    }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (indicatorVisible) Champagne
+                        else RoyalGold.copy(alpha = 0.65f)
+                    )
             )
         }
 
         IconButton(
             onClick = {
                 scope.launch {
-                    if (itemCount > 0 &&
-                        listState.firstVisibleItemIndex != itemCount - 1
-                    ) {
-                        listState.scrollToItem(itemCount - 1)
-                    }
+                    val last = (itemCount - 1).coerceAtLeast(0)
+                    listState.scrollToItem(last)
                 }
             },
             modifier = Modifier.size(23.dp)
@@ -2000,7 +1926,6 @@ private fun FastScroller(
         }
     }
 }
-
 @Composable
 private fun ResumeCard(track: AudioTrackEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
@@ -2436,26 +2361,58 @@ private fun PlayerScreen(
     }
 }
 
+
 @Composable
 private fun Waveform(playing: Boolean) {
-    // Static waveform: avoids an endless animation/recomposition during long audio sessions.
+    val transition = rememberInfiniteTransition(label = "nagham_waveform")
+    val animatedScale by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "waveform_scale"
+    )
+
+    val scale = if (playing) animatedScale else 1f
+
     Canvas(Modifier.fillMaxWidth().height(42.dp)) {
-        val colors = listOf(Color(0xFF64748B), Color(0xFFCBD5E1), Champagne, RoyalGold, Color(0xFFCBD5E1), Champagne, RoyalGold)
+        val colors = listOf(
+            Color(0xFF64748B),
+            Color(0xFFCBD5E1),
+            Champagne,
+            RoyalGold,
+            Color(0xFFCBD5E1),
+            Champagne,
+            RoyalGold
+        )
+
         val barWidth = size.width / 18f
+
         for (i in 0 until 7) {
-            val factor = (if (playing) 0.58f else 0.32f) + (i % 4) * 0.09f
-            val height = size.height * factor
+            val base = if (playing) 0.58f else 0.32f
+            val factor = (base + (i % 4) * 0.09f) *
+                if (playing) scale else 1f
+
+            val height = size.height * factor.coerceIn(0.12f, 0.95f)
             val x = size.width * (i + 1) / 8f
+
             drawRoundRect(
-                brush = Brush.verticalGradient(listOf(colors[i], colors[i].copy(alpha = 0.35f))),
-                topLeft = Offset(x - barWidth / 2f, (size.height - height) / 2f),
+                brush = Brush.verticalGradient(
+                    listOf(colors[i], colors[i].copy(alpha = 0.35f))
+                ),
+                topLeft = Offset(
+                    x - barWidth / 2f,
+                    (size.height - height) / 2f
+                ),
                 size = Size(barWidth, height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth)
+                cornerRadius =
+                    androidx.compose.ui.geometry.CornerRadius(barWidth)
             )
         }
     }
 }
-
 @Composable
 private fun PlayerControl(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, size: Int, onClick: () -> Unit, emphasized: Boolean = false, number: String? = null) {
     val glassBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
